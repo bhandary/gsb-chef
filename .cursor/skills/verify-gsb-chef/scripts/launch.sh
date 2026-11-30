@@ -151,6 +151,103 @@ wait_code() {
   return 1
 }
 
+# Next.js 16 exits the first `next dev` in an agent session when a security
+# advisory applies, and the log says to retry that same command. One retry
+# continues. This does not upgrade Next.js.
+WEB_ADVISORY_RETRIED=0
+retry_web_after_advisory() {
+  if kill -0 "$WEB_PID" 2>/dev/null; then
+    return 1
+  fi
+  if [[ "$WEB_ADVISORY_RETRIED" -eq 1 ]]; then
+    return 1
+  fi
+  sleep 0.5
+  if ! grep -F -q "Retry the same command to continue the original task." "$WEB_LOG"; then
+    return 1
+  fi
+  local busy=""
+  for _ in $(seq 1 20); do
+    busy=$(python3 "$PORTS_PY" busy 3000 || true)
+    if [[ "$busy" == "[]" ]]; then
+      break
+    fi
+    sleep 0.25
+  done
+  if [[ "$busy" != "[]" ]]; then
+    echo "Port 3000 is still in use after the Next.js advisory exit: $busy" >&2
+    return 1
+  fi
+  WEB_ADVISORY_RETRIED=1
+  echo "Next.js stopped to show its agent security advisory. Starting the same next dev command once more." >&2
+  cd "$ROOT/web"
+  NEXT_PUBLIC_API_URL=http://localhost:2024 NEXT_PUBLIC_ASSISTANT_ID=agent \
+    AUTH_API_URL=http://127.0.0.1:8000 \
+    "$ROOT/web/node_modules/.bin/next" dev --hostname 127.0.0.1 --port 3000 \
+    >>"$WEB_LOG" 2>&1 &
+  WEB_PID=$!
+  cd "$ROOT"
+  write_instance
+  return 0
+}
+
+advisory_stop_logged() {
+  grep -F -q "Retry the same command to continue the original task." "$WEB_LOG"
+}
+
+wait_for_web() {
+  local code=""
+  for _ in $(seq 1 90); do
+    if ! kill -0 "$WEB_PID" 2>/dev/null; then
+      if retry_web_after_advisory; then
+        continue
+      fi
+      echo "Web UI process exited. See $WEB_LOG" >&2
+      return 1
+    fi
+    # The first process can answer 200 and then exit. That response is not ready.
+    if advisory_stop_logged && [[ "$WEB_ADVISORY_RETRIED" -eq 0 ]]; then
+      sleep 0.5
+      continue
+    fi
+    code=$(curl -s -o "$RUN/evidence/ready-web.html" -w '%{http_code}' --max-time 2 "http://127.0.0.1:3000/" || true)
+    if [[ "$code" == "200" ]] && kill -0 "$WEB_PID" 2>/dev/null; then
+      if [[ "$WEB_ADVISORY_RETRIED" -eq 0 ]]; then
+        sleep 2
+        if ! kill -0 "$WEB_PID" 2>/dev/null || advisory_stop_logged; then
+          continue
+        fi
+      fi
+      return 0
+    fi
+    sleep 1
+  done
+  echo "Timed out waiting for http://127.0.0.1:3000/ to return 200 (last status ${code:-none})." >&2
+  return 1
+}
+
+web_ui_ready() {
+  wait_for_web || return 1
+  grep -q "<title>GSB Chef</title>" "$RUN/evidence/ready-web.html" || return 1
+  wait_code "http://127.0.0.1:3000/api/auth/me" 401 "$RUN/evidence/ready-proxy-me.json" || return 1
+  python3 - "$RUN/evidence/ready-proxy-me.json" <<'PY' || return 1
+import json, sys
+body = json.load(open(sys.argv[1]))
+assert body.get("error") == "Sign in required.", body
+PY
+  WEB_PACKAGE="$ROOT/web/package.json" node --input-type=module -e '
+import { createRequire } from "node:module";
+const require = createRequire(process.env.WEB_PACKAGE);
+const { chromium } = require("@playwright/test");
+const browser = await chromium.launch({ channel: "chrome", args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+const page = await browser.newPage();
+await page.goto("http://127.0.0.1:3000/", { waitUntil: "domcontentloaded" });
+await page.getByLabel("Email").waitFor({ timeout: 30000 });
+await page.getByRole("button", { name: "Create account" }).waitFor({ timeout: 5000 });
+await browser.close();
+'
+}
+
 wait_code "http://127.0.0.1:8000/auth/me" 401 "$RUN/evidence/ready-auth-me.json" || fail "Auth server did not become ready. See $AUTH_LOG"
 python3 - "$RUN/evidence/ready-auth-me.json" <<'PY' || fail "Auth /auth/me was 401 but the body was not the sign-in error."
 import json, sys
@@ -185,27 +282,12 @@ rows = json.load(open(sys.argv[1]))
 assert any(row.get("graph_id") == "agent" for row in rows), rows
 PY
 
-wait_code "http://127.0.0.1:3000/" 200 "$RUN/evidence/ready-web.html" || fail "Web UI did not become ready. See $WEB_LOG"
-grep -q "<title>GSB Chef</title>" "$RUN/evidence/ready-web.html" || fail "Web UI responded but the title was not GSB Chef."
-wait_code "http://127.0.0.1:3000/api/auth/me" 401 "$RUN/evidence/ready-proxy-me.json" || fail "Next /api/auth/me did not proxy to the auth server."
-python3 - "$RUN/evidence/ready-proxy-me.json" <<'PY' || fail "Next /api/auth/me body was not the sign-in error."
-import json, sys
-body = json.load(open(sys.argv[1]))
-assert body.get("error") == "Sign in required.", body
-PY
-
-if ! WEB_PACKAGE="$ROOT/web/package.json" node --input-type=module -e '
-import { createRequire } from "node:module";
-const require = createRequire(process.env.WEB_PACKAGE);
-const { chromium } = require("@playwright/test");
-const browser = await chromium.launch({ channel: "chrome", args: ["--no-sandbox", "--disable-dev-shm-usage"] });
-const page = await browser.newPage();
-await page.goto("http://127.0.0.1:3000/", { waitUntil: "domcontentloaded" });
-await page.getByLabel("Email").waitFor({ timeout: 30000 });
-await page.getByRole("button", { name: "Create account" }).waitFor({ timeout: 5000 });
-await browser.close();
-'; then
-  fail "The web UI answered HTTP 200 but the sign-up form did not hydrate. See $WEB_LOG"
+if ! web_ui_ready; then
+  if retry_web_after_advisory && web_ui_ready; then
+    :
+  else
+    fail "Web UI did not become ready. See $WEB_LOG"
+  fi
 fi
 
 python3 - "$RUN/data/auth.db" <<'PY' || fail "Auth database was not empty before sign-up."
