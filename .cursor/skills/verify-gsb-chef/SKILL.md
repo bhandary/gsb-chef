@@ -46,6 +46,8 @@ NEXT_PUBLIC_API_URL=http://localhost:2024 NEXT_PUBLIC_ASSISTANT_ID=agent \
   ./node_modules/.bin/next dev --hostname 127.0.0.1 --port 3000
 ```
 
+Next.js 16, when this machine is detected as an agent and a security advisory applies to the installed version, exits that first `next dev`. The web log then contains `Retry the same command to continue the original task.` That process can answer HTTP 200 before it exits. `launch.sh` does not treat that response as ready. It starts the same `next dev` command once more, writes the new process group into `instance.json`, and runs the ready checks against the process that stayed up. It does not upgrade Next.js. A second exit is a launch failure.
+
 `SMTP_HOST` is set empty in the auth process environment. `python-dotenv` does not override an existing variable, so a Resend host in the root `.env` is not used. Empty `SMTP_HOST` makes `send_verification_email` log the link and return `"log"`. This launch does not start a real SMTP session.
 
 `APP_BASE_URL=http://127.0.0.1:3000` makes the logged link `http://127.0.0.1:3000/verify#token=...`. `web/next.config.mjs` allows the dev origin `127.0.0.1`, which is required for the page to hydrate at that host.
