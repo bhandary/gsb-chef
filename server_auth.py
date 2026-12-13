@@ -4,9 +4,14 @@ import os
 import httpx
 from langgraph_sdk import Auth
 
+from dotenv import load_dotenv
+
 from provider_keys import stash_provider_keys
 from service_auth import HEADER as SERVICE_TOKEN_HEADER
-from service_auth import configured_service_token
+from service_auth import ServiceTokenError
+from service_auth import require_service_token
+
+load_dotenv()
 
 auth = Auth()
 logger = logging.getLogger("gsb.agent")
@@ -52,8 +57,9 @@ async def fetch_account_keys(token: str) -> dict[str, str] | None:
     """Load decrypted keys for a session. None means the session is not valid."""
     if not token:
         return None
-    secret = configured_service_token()
-    if not secret:
+    try:
+        secret = require_service_token()
+    except ServiceTokenError:
         logger.info("GSB_SERVICE_TOKEN is missing; refusing to load account keys.")
         return None
     url = f"{auth_api_url()}/auth/keys/material"
@@ -106,3 +112,13 @@ async def authenticate(headers: dict) -> dict:
             tavily_api_key=keys["tavily_api_key"],
         )
     return user
+
+
+def agent_boot_checks() -> None:
+    try:
+        require_service_token()
+    except ServiceTokenError as exc:
+        raise SystemExit(exc.message) from exc
+
+
+agent_boot_checks()

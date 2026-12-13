@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { authorizeAgentProxy } from "./agent-proxy-auth.mjs";
+import { authorizeAgentProxy, headersForLangGraph } from "./agent-proxy-auth.mjs";
 
 test("agent proxy rejects a request with no session cookie", async () => {
   let called = false;
@@ -57,4 +57,23 @@ test("agent proxy fails closed when the auth server cannot be reached", async ()
   });
   assert.equal(decision.ok, false);
   assert.equal(decision.status, 401);
+});
+
+test("proxy forwards session and content headers, not cookie or authorization", () => {
+  const headers = headersForLangGraph(
+    new Headers({
+      cookie: "gsb_session=abc",
+      authorization: "Bearer stolen",
+      "content-type": "application/json",
+      accept: "application/json",
+      "x-gsb-service-token": "should-not-forward",
+    }),
+    "session-token",
+  );
+  assert.equal(headers.cookie, undefined);
+  assert.equal(headers.authorization, undefined);
+  assert.equal(headers["x-gsb-service-token"], undefined);
+  assert.equal(headers["x-gsb-session"], "session-token");
+  assert.equal(headers["content-type"], "application/json");
+  assert.equal(headers.accept, "application/json");
 });

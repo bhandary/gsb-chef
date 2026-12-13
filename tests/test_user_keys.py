@@ -312,3 +312,35 @@ def test_auth_app_startup_fails_without_service_token(database, monkeypatch):
 
 def test_uvicorn_app_lifespan_runs_startup_checks():
     assert auth_app.app.router.lifespan_context is auth_app.lifespan
+
+
+def test_service_token_shorter_than_32_fails_at_startup(monkeypatch):
+    monkeypatch.setenv("GSB_SERVICE_TOKEN", "short-service-token")
+    with pytest.raises(SystemExit) as exc:
+        auth_app.run_startup_checks()
+    assert "GSB_SERVICE_TOKEN" in str(exc.value)
+
+
+def test_check_service_token_compares_when_lengths_differ(monkeypatch):
+    monkeypatch.setenv("GSB_SERVICE_TOKEN", "test-service-token-not-a-secret!")
+    import service_auth
+
+    with pytest.raises(auth.AuthError) as exc:
+        service_auth.check_service_token("x")
+    assert exc.value.status_code == 403
+    service_auth.check_service_token("test-service-token-not-a-secret!")
+
+
+def test_access_log_redacts_the_service_token_header():
+    record = logging.LogRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        1,
+        "GET /auth/keys/material x-gsb-service-token=secret-value",
+        (),
+        None,
+    )
+    assert auth_app._RedactAccessLog().filter(record) is True
+    assert record.msg == "redacted"
+    assert "secret-value" not in str(record.msg)

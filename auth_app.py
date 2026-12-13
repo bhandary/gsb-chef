@@ -196,6 +196,7 @@ class _RedactAccessLog(logging.Filter):
                 "tvly-",
                 "openai_api_key",
                 "tavily_api_key",
+                "x-gsb-service-token",
             )
         ):
             record.msg = "redacted"

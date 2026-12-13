@@ -73,7 +73,7 @@ Generate the service token once and paste the **same** value on **auth** and **a
 python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
-The encryption value is 32 random bytes, urlsafe-base64 encoded. Keys at rest use **AES-256-GCM** with `user_id:openai` or `user_id:tavily` as AEAD associated data. If `GSB_ENCRYPTION_KEY` is missing or does not decode to 32 bytes, or if `GSB_SERVICE_TOKEN` is missing, the auth process exits at startup (`python -m auth_app` and `uvicorn auth_app:app`).
+The encryption value is 32 random bytes, urlsafe-base64 encoded. Keys at rest use **AES-256-GCM** with `user_id:openai` or `user_id:tavily` as AEAD associated data. If `GSB_ENCRYPTION_KEY` is missing or does not decode to 32 bytes, or if `GSB_SERVICE_TOKEN` is missing or shorter than 32 characters, the auth process exits at startup (`python -m auth_app` and `uvicorn auth_app:app`). The agent process also exits at boot if `GSB_SERVICE_TOKEN` is missing or too short.
 
 The auth origin is public. Treat it as untrusted network: do not call `GET /auth/keys/material` from a browser. That route requires `X-Gsb-Service-Token` in addition to a user session. The web UI never proxies it.
 
@@ -102,7 +102,7 @@ The service is reachable from the internet. Only the agent should hold `GSB_SERV
 | Variable | Required | Notes |
 | --- | --- | --- |
 | `AUTH_API_URL` | yes | Auth origin the agent can reach, e.g. `https://auth-production-a833.up.railway.app` or the Railway private URL |
-| `GSB_SERVICE_TOKEN` | yes | Same value as auth. The agent refuses to load keys if this is unset |
+| `GSB_SERVICE_TOKEN` | yes | Same value as auth, at least 32 characters. The agent exits at boot if this is unset or too short |
 | `LANGSMITH_TRACING` | no | Same as auth if you want traces |
 | `LANGSMITH_API_KEY` | no | Agent traces; not user OpenAI/Tavily keys |
 | `LANGSMITH_PROJECT` | no | Must match auth if tracing is on |
@@ -118,7 +118,7 @@ The agent loads OpenAI and Tavily keys from the auth server for the signed-in us
 | `NEXT_PUBLIC_API_URL` | yes | Same-origin proxy: `https://web-production-346c6.up.railway.app/api` |
 | `NEXT_PUBLIC_ASSISTANT_ID` | yes | `agent` |
 
-`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GSB_ENCRYPTION_KEY` are not read by web. Agent reads `GSB_SERVICE_TOKEN` and `AUTH_API_URL` only. Web may set `APP_BASE_URL` so session cookies match the origin (Secure is off only for `http://localhost` / `http://127.0.0.1`).
+`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GSB_ENCRYPTION_KEY` / `APP_BASE_URL` are not read by web. Agent reads `GSB_SERVICE_TOKEN` and `AUTH_API_URL` only. Session cookies are `Secure` on https requests; they skip `Secure` only when the browser request itself is `http://localhost` or `http://127.0.0.1`.
 
 ## 6. Variables to remove
 

@@ -8,17 +8,15 @@ export function isLocalHttpHost(hostname) {
   );
 }
 
-export function cookieSecure(requestUrl, appBaseUrl) {
-  for (const value of [requestUrl, appBaseUrl]) {
-    if (!value) continue;
-    try {
-      const url = new URL(value);
-      if (url.protocol === "http:" && isLocalHttpHost(url.hostname)) {
-        return false;
-      }
-    } catch {
-      continue;
+export function cookieSecure(requestUrl) {
+  if (!requestUrl) return true;
+  try {
+    const url = new URL(requestUrl);
+    if (url.protocol === "http:" && isLocalHttpHost(url.hostname)) {
+      return false;
     }
+  } catch {
+    return true;
   }
   return true;
 }

@@ -1,5 +1,10 @@
 export function readSessionToken(cookieHeader: string | null): string;
 
+export function headersForLangGraph(
+  requestHeaders: Headers | Record<string, string | null>,
+  sessionToken: string,
+): Record<string, string>;
+
 export function authorizeAgentProxy(input: {
   cookieHeader: string | null;
   authApiUrl: string;

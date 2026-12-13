@@ -31,7 +31,8 @@ def test_langgraph_proxy_route_calls_the_session_check():
     stream = (ROOT / "web/src/providers/Stream.tsx").read_text()
     auth_actions = (ROOT / "web/src/app/api/auth/[action]/route.ts").read_text()
     assert "authorizeAgentProxy" in route
-    assert "x-gsb-session" in route
+    assert "headersForLangGraph" in guard
+    assert "x-gsb-session" in guard
     assert "authorizeAgentProxy" in feedback
     assert "/feedback" in feedback
     assert "passthrough.GET" in route
@@ -53,3 +54,9 @@ def test_langgraph_proxy_route_calls_the_session_check():
     assert "console.log" not in callback
     assert "console.log" not in route
     assert "console.log" not in keys
+    assert "headersForLangGraph" in route
+    assert "new Headers(request.headers)" not in route
+    config = (ROOT / "langgraph.json").read_text()
+    assert "x-gsb-service-token" in config
+    requirements = (ROOT / "requirements.txt").read_text()
+    assert "hypothesis" not in requirements

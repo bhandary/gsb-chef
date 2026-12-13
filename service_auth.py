@@ -8,19 +8,20 @@ Generate one with:
 
     python -c "import secrets; print(secrets.token_urlsafe(32))"
 
-Set the same value on the auth and agent services. Auth refuses to start when
-it is missing. The agent refuses to load keys when it is missing.
+Set the same value on the auth and agent services. Both refuse to start when
+it is missing or shorter than 32 characters.
 """
 
 from __future__ import annotations
 
+import hashlib
 import hmac
 import os
 
 import auth
 
 HEADER = "x-gsb-service-token"
-_MIN_LENGTH = 16
+_MIN_LENGTH = 32
 
 
 class ServiceTokenError(auth.AuthError):
@@ -42,8 +43,12 @@ def require_service_token() -> str:
     return raw
 
 
+def _token_digest(value: str) -> bytes:
+    return hashlib.sha256(value.encode("utf-8")).digest()
+
+
 def check_service_token(provided: str) -> None:
     expected = require_service_token()
     given = (provided or "").strip()
-    if len(given) != len(expected) or not hmac.compare_digest(given, expected):
+    if not hmac.compare_digest(_token_digest(given), _token_digest(expected)):
         raise auth.AuthError("forbidden", "Forbidden.", 403)

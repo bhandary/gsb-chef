@@ -1,4 +1,19 @@
 const SESSION_COOKIE = "gsb_session";
+const FORWARDED_HEADERS = ["content-type", "accept", "content-length"];
+
+export function headersForLangGraph(requestHeaders, sessionToken) {
+  const out = {};
+  const get =
+    requestHeaders && typeof requestHeaders.get === "function"
+      ? (name) => requestHeaders.get(name)
+      : (name) => (requestHeaders ? requestHeaders[name] : null);
+  for (const name of FORWARDED_HEADERS) {
+    const value = get(name);
+    if (value) out[name] = value;
+  }
+  out["x-gsb-session"] = sessionToken;
+  return out;
+}
 
 function readCookie(header, name) {
   if (!header) return "";

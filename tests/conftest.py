@@ -8,7 +8,10 @@ from user_keys import reset_encryption_key_cache
 TEST_ENCRYPTION_KEY = base64.urlsafe_b64encode(
     b"test-encryption-key-32-bytes!!!!"
 ).decode()
-TEST_SERVICE_TOKEN = "test-service-token-not-a-secret"
+TEST_SERVICE_TOKEN = "test-service-token-not-a-secret!"
+
+os.environ.setdefault("GSB_ENCRYPTION_KEY", TEST_ENCRYPTION_KEY)
+os.environ.setdefault("GSB_SERVICE_TOKEN", TEST_SERVICE_TOKEN)
 
 
 @pytest.fixture(autouse=True)

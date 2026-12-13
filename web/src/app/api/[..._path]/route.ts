@@ -1,7 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { initApiPassthrough } from "langgraph-nextjs-api-passthrough";
 
-import { authorizeAgentProxy } from "@/lib/agent-proxy-auth.mjs";
+import {
+  authorizeAgentProxy,
+  headersForLangGraph,
+} from "@/lib/agent-proxy-auth.mjs";
 
 // Proxies same-origin /api requests to the recipe server after a session check.
 
@@ -15,8 +18,9 @@ const passthrough = initApiPassthrough({
 type Handler = (req: NextRequest) => Promise<Response> | Response;
 
 function withSessionHeader(request: NextRequest, sessionToken: string) {
-  const headers = new Headers(request.headers);
-  headers.set("x-gsb-session", sessionToken);
+  const headers = new Headers(
+    headersForLangGraph(request.headers, sessionToken),
+  );
   return new NextRequest(request, { headers });
 }
 

@@ -169,9 +169,16 @@ def test_model_middleware_reports_the_account_key(monkeypatch):
     assert "sk-env-should-not-be-used" not in str(exc.value)
 
 
+def test_agent_boot_checks_fail_when_service_token_is_short(monkeypatch):
+    monkeypatch.setenv("GSB_SERVICE_TOKEN", "too-short-to-be-valid-token")
+    with pytest.raises(SystemExit) as exc:
+        server_auth.agent_boot_checks()
+    assert "GSB_SERVICE_TOKEN" in str(exc.value)
+
+
 def test_authenticate_rejects_a_forged_session_token(monkeypatch):
     monkeypatch.setenv("AUTH_API_URL", "http://auth.test")
-    monkeypatch.setenv("GSB_SERVICE_TOKEN", "test-service-token-not-a-secret")
+    monkeypatch.setenv("GSB_SERVICE_TOKEN", "test-service-token-not-a-secret!")
     seen = {}
 
     class DummyClient:
@@ -206,7 +213,7 @@ def test_authenticate_rejects_a_forged_session_token(monkeypatch):
     assert user == {"identity": "anonymous"}
     assert "provider_key_id" not in user
     assert seen["authorization"] == "Bearer forged-token"
-    assert seen["service"] == "test-service-token-not-a-secret"
+    assert seen["service"] == "test-service-token-not-a-secret!"
 
 
 def test_agent_loads_only_the_requesting_users_keys(database, monkeypatch):

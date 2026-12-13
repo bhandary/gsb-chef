@@ -14,7 +14,7 @@ function cookieBase(request?: { url: string }) {
     httpOnly: true,
     sameSite: "lax" as const,
     path: "/",
-    secure: cookieSecure(request?.url, process.env.APP_BASE_URL),
+    secure: cookieSecure(request?.url),
   };
 }
 
