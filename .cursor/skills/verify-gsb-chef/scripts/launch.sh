@@ -116,16 +116,18 @@ fail() {
 }
 
 ENCRYPT_KEY=$("$ROOT/.venv/bin/python" -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
+SERVICE_TOKEN=$("$ROOT/.venv/bin/python" -c "import secrets; print(secrets.token_urlsafe(32))")
 
 cd "$ROOT"
 APP_BASE_URL=http://127.0.0.1:3000 \
   GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET= GOOGLE_DISCOVERY_URL= \
-  GSB_ENCRYPTION_KEY="$ENCRYPT_KEY" \
+  GSB_ENCRYPTION_KEY="$ENCRYPT_KEY" GSB_SERVICE_TOKEN="$SERVICE_TOKEN" \
   GSB_AUTH_DB="$RUN/data/auth.db" AUTH_HOST=127.0.0.1 AUTH_PORT=8000 \
   "$ROOT/.venv/bin/python" -m auth_app >>"$AUTH_LOG" 2>&1 &
 AUTH_PID=$!
 
-AUTH_API_URL=http://127.0.0.1:8000 LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false \
+AUTH_API_URL=http://127.0.0.1:8000 GSB_SERVICE_TOKEN="$SERVICE_TOKEN" \
+  LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false \
   "$ROOT/.venv/bin/langgraph" dev --no-browser --host 127.0.0.1 --port 2024 \
   >>"$LANGGRAPH_LOG" 2>&1 &
 LANGGRAPH_PID=$!

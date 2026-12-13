@@ -51,33 +51,45 @@ Do not add `https://auth-production-a833.up.railway.app/...`. The browser never 
 ## 4. How the flow works
 
 1. The UI sends the browser to `/api/auth/google/start` on the web origin.
-2. The auth server (Authlib) redirects to Google with `response_type=code`, PKCE `S256`, `state`, `nonce`, and scope `openid email profile`.
-3. Google returns to `${APP_BASE_URL}/api/auth/google/callback`.
-4. The Next.js route posts `code` and `state` to the auth server. Authlib exchanges the code, checks `state` / `nonce` / ID token signature / issuer `https://accounts.google.com` / audience / expiry, and requires `email_verified`.
-5. First login creates a user. Returning users are matched by Google `sub`, then by verified email. A `gsb_session` cookie is set.
+2. The Next.js start route asks the auth server for the authorize URL, sets an HttpOnly, Secure (except local http), SameSite=Lax `gsb_oauth` cookie bound to OAuth `state`, and redirects only to `https://accounts.google.com`.
+3. The auth server (Authlib) built that URL with `response_type=code`, PKCE `S256`, `state`, `nonce`, and scope `openid email profile`.
+4. Google returns to `${APP_BASE_URL}/api/auth/google/callback`.
+5. The Next.js callback posts `code`, `state`, and the binder from `gsb_oauth`. Authlib exchanges the code, checks `state` / `nonce` / ID token signature / issuer `https://accounts.google.com` / audience / expiry, and requires `email_verified`. A missing or mismatched binder is rejected. The cookie is then cleared.
+6. First login creates a user. Returning users are matched by Google `sub`, then by an already-verified email. A `gsb_session` cookie is set (Secure except local http). A new login invalidates previous sessions for that user.
 
-Do not set `GOOGLE_DISCOVERY_URL` in production. That variable exists so tests can serve a local discovery document.
+Do not set `GOOGLE_DISCOVERY_URL` or `GSB_TEST_MODE` in production. Those exist so tests can serve a local discovery document.
 
 ## 5. Env vars by Railway service
 
-Generate the encryption key once and paste the same value only on **auth**:
+Generate the encryption key once and paste it only on **auth**:
 
 ```bash
 python -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
 ```
 
-That value is 32 random bytes, urlsafe-base64 encoded. Keys at rest use **AES-256-GCM** with the user id as AEAD associated data. If `GSB_ENCRYPTION_KEY` is missing or does not decode to 32 bytes, the auth process exits at startup.
+Generate the service token once and paste the **same** value on **auth** and **agent**:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+The encryption value is 32 random bytes, urlsafe-base64 encoded. Keys at rest use **AES-256-GCM** with `user_id:openai` or `user_id:tavily` as AEAD associated data. If `GSB_ENCRYPTION_KEY` is missing or does not decode to 32 bytes, or if `GSB_SERVICE_TOKEN` is missing, the auth process exits at startup (`python -m auth_app` and `uvicorn auth_app:app`).
+
+The auth origin is public. Treat it as untrusted network: do not call `GET /auth/keys/material` from a browser. That route requires `X-Gsb-Service-Token` in addition to a user session. The web UI never proxies it.
 
 Placeholders below are not real secrets.
 
 ### auth (public: `https://auth-production-a833.up.railway.app`)
+
+The service is reachable from the internet. Only the agent should hold `GSB_SERVICE_TOKEN`. Session cookies live on the **web** origin, not here.
 
 | Variable | Required | Notes |
 | --- | --- | --- |
 | `GOOGLE_CLIENT_ID` | yes | OAuth client ID |
 | `GOOGLE_CLIENT_SECRET` | yes | OAuth client secret |
 | `APP_BASE_URL` | yes | Browser origin, no trailing slash: `https://web-production-346c6.up.railway.app` |
-| `GSB_ENCRYPTION_KEY` | yes | Output of the command above |
+| `GSB_ENCRYPTION_KEY` | yes | Output of the encryption command above |
+| `GSB_SERVICE_TOKEN` | yes | Output of the service-token command above; same value as agent |
 | `GSB_AUTH_DB` | no | Defaults to `data/auth.db` |
 | `AUTH_HOST` | no | Bind address inside the service |
 | `AUTH_PORT` | no | Port Railway injects |
@@ -90,6 +102,7 @@ Placeholders below are not real secrets.
 | Variable | Required | Notes |
 | --- | --- | --- |
 | `AUTH_API_URL` | yes | Auth origin the agent can reach, e.g. `https://auth-production-a833.up.railway.app` or the Railway private URL |
+| `GSB_SERVICE_TOKEN` | yes | Same value as auth. The agent refuses to load keys if this is unset |
 | `LANGSMITH_TRACING` | no | Same as auth if you want traces |
 | `LANGSMITH_API_KEY` | no | Agent traces; not user OpenAI/Tavily keys |
 | `LANGSMITH_PROJECT` | no | Must match auth if tracing is on |
@@ -105,7 +118,7 @@ The agent loads OpenAI and Tavily keys from the auth server for the signed-in us
 | `NEXT_PUBLIC_API_URL` | yes | Same-origin proxy: `https://web-production-346c6.up.railway.app/api` |
 | `NEXT_PUBLIC_ASSISTANT_ID` | yes | `agent` |
 
-`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GSB_ENCRYPTION_KEY` are not read by web or agent.
+`GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` / `GSB_ENCRYPTION_KEY` are not read by web. Agent reads `GSB_SERVICE_TOKEN` and `AUTH_API_URL` only. Web may set `APP_BASE_URL` so session cookies match the origin (Secure is off only for `http://localhost` / `http://127.0.0.1`).
 
 ## 6. Variables to remove
 
@@ -114,7 +127,7 @@ These are unused after this change. Delete them from every Railway service so a 
 - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM`, `SMTP_TLS`
 - `GSB_VERIFICATION_TTL_SECONDS`
 - `OPENAI_API_KEY`, `TAVILY_API_KEY` (no global fallback for user requests)
-- `GOOGLE_DISCOVERY_URL` (tests only)
+- `GOOGLE_DISCOVERY_URL`, `GSB_TEST_MODE` (tests only)
 
 ## Local development
 
@@ -125,6 +138,7 @@ APP_BASE_URL=http://127.0.0.1:3000
 GOOGLE_CLIENT_ID=
 GOOGLE_CLIENT_SECRET=
 GSB_ENCRYPTION_KEY=<generated value>
+GSB_SERVICE_TOKEN=<generated value>
 AUTH_API_URL=http://127.0.0.1:8000
 ```
 

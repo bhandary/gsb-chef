@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { SESSION_COOKIE, authApiUrl, sessionCookieOptions } from "@/lib/auth-api";
+import {
+  OAUTH_BROWSER_COOKIE,
+  SESSION_COOKIE,
+  authApiUrl,
+  oauthBrowserCookieOptions,
+  sessionCookieOptions,
+} from "@/lib/auth-api";
 
 export const dynamic = "force-dynamic";
 
@@ -21,7 +27,12 @@ function safeMessage(value: unknown): string {
 function loginError(request: NextRequest, message: string) {
   const dest = new URL("/login", request.url);
   dest.searchParams.set("google_error", message);
-  return NextResponse.redirect(dest);
+  const response = NextResponse.redirect(dest);
+  response.cookies.set(OAUTH_BROWSER_COOKIE, "", {
+    ...oauthBrowserCookieOptions(request),
+    maxAge: 0,
+  });
+  return response;
 }
 
 export async function GET(request: NextRequest) {
@@ -30,7 +41,8 @@ export async function GET(request: NextRequest) {
   }
   const code = request.nextUrl.searchParams.get("code");
   const state = request.nextUrl.searchParams.get("state");
-  if (!code || !state) {
+  const binder = request.cookies.get(OAUTH_BROWSER_COOKIE)?.value || "";
+  if (!code || !state || !binder) {
     return loginError(
       request,
       "Google sign-in could not be verified. Start again.",
@@ -42,7 +54,7 @@ export async function GET(request: NextRequest) {
       method: "POST",
       cache: "no-store",
       headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({ code, state }),
+      body: new URLSearchParams({ code, state, browser: binder }),
     });
   } catch {
     return loginError(request, "The account server is not running.");
@@ -55,6 +67,14 @@ export async function GET(request: NextRequest) {
     return loginError(request, safeMessage(payload.error));
   }
   const response = NextResponse.redirect(new URL("/", request.url));
-  response.cookies.set(SESSION_COOKIE, payload.token, sessionCookieOptions());
+  response.cookies.set(OAUTH_BROWSER_COOKIE, "", {
+    ...oauthBrowserCookieOptions(request),
+    maxAge: 0,
+  });
+  response.cookies.set(
+    SESSION_COOKIE,
+    payload.token,
+    sessionCookieOptions(request),
+  );
   return response;
 }

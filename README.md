@@ -24,10 +24,11 @@ cp .env.example .env
 cd ..
 ```
 
-Generate `GSB_ENCRYPTION_KEY` and put it in the root `.env`:
+Generate `GSB_ENCRYPTION_KEY` and `GSB_SERVICE_TOKEN` and put them in the root `.env`:
 
 ```bash
 python -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
+python -c "import secrets; print(secrets.token_urlsafe(32))"
 ```
 
 `.env` files are local. Do not commit them.
@@ -62,9 +63,9 @@ The graph id is `agent`. The browser talks to the web origin `/api` proxy. The N
 
 Sign-in is Google only. The auth server listens on http://127.0.0.1:8000. The chat page calls it through the Next.js routes under `/api/auth`, which keep the session cookie on the UI origin.
 
-Google sign-in uses Authlib's OpenID Connect authorization-code flow with PKCE. The auth server checks `state`, `nonce`, and the ID token signature, issuer (`https://accounts.google.com`), audience, and expiry against Google's discovery document, and it requires `email_verified`. The requested scopes are `openid`, `email`, and `profile`. A first login creates the user. Returning users are matched by Google `sub`, then by verified email. The browser then gets an httpOnly cookie named `gsb_session`. The server stores only the SHA-256 hash of that session token. Sessions last 14 days.
+Google sign-in uses Authlib's OpenID Connect authorization-code flow with PKCE. The web origin sets an HttpOnly `gsb_oauth` cookie bound to OAuth `state`. The auth server checks that binder, then `state`, `nonce`, and the ID token signature, issuer (`https://accounts.google.com`), audience, and expiry against Google's discovery document, and it requires `email_verified`. The requested scopes are `openid`, `email`, and `profile`. A first login creates the user. Returning users are matched by Google `sub`, then by an already-verified email. The browser then gets an httpOnly `gsb_session` cookie (`Secure` except on local http). The server stores only the SHA-256 hash of that session token. Sessions last 14 days and rotate on each Google login.
 
-The redirect URI is `${APP_BASE_URL}/api/auth/google/callback` on the web origin, because the browser never calls the auth port directly. Do not set `GOOGLE_DISCOVERY_URL`; it exists so tests can serve a local discovery document.
+The redirect URI is `${APP_BASE_URL}/api/auth/google/callback` on the web origin, because the browser never calls the auth port directly. Do not set `GOOGLE_DISCOVERY_URL` or `GSB_TEST_MODE`; they exist so tests can serve a local discovery document.
 
 Email verification links and SMTP are not used. Password sign-up is not used.
 
@@ -74,7 +75,7 @@ The chat page requires a session. The Next.js `/api` proxy checks `gsb_session` 
 
 Each user stores their own OpenAI and Tavily keys on the auth server. They are encrypted at rest with AES-256-GCM using `GSB_ENCRYPTION_KEY`. The settings UI shows only whether a key is set and, at most, its last four characters. APIs that the browser calls never return plaintext keys.
 
-The Next.js proxy attaches the session to LangGraph requests. The agent service loads that user's keys from `GET /auth/keys/material` on the auth server and keeps them in process memory for about 15 minutes, keyed by a random id. They are not written into LangGraph run config. There is no fallback to `OPENAI_API_KEY` or `TAVILY_API_KEY` on the agent. If a key is missing, the chef returns an error that tells the user to add it in Settings.
+The Next.js proxy attaches the session to LangGraph requests. The agent service loads that user's keys from `GET /auth/keys/material` on the auth server, sending `GSB_SERVICE_TOKEN`. Auth refuses to start without that token; the agent refuses to load keys without it. Keys stay in process memory for about 15 minutes, keyed by a random id. They are not written into LangGraph run config. There is no fallback to `OPENAI_API_KEY` or `TAVILY_API_KEY` on the agent. If a key is missing, the chef returns an error that tells the user to add it in Settings. The auth origin is public, so do not treat a session cookie on that host as enough to read decrypted keys.
 
 Leave `LANGSMITH_TRACING` false unless you want traces to leave the machine.
 

@@ -34,13 +34,16 @@ async function proxy(
   return { status: response.status, body };
 }
 
-async function clearSession() {
+async function clearSession(request?: { url: string }) {
   const jar = await cookies();
-  jar.set(SESSION_COOKIE, "", { ...sessionCookieOptions(), maxAge: 0 });
+  jar.set(SESSION_COOKIE, "", {
+    ...sessionCookieOptions(request),
+    maxAge: 0,
+  });
 }
 
 export async function POST(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ action: string }> },
 ) {
   const { action } = await context.params;
@@ -53,7 +56,7 @@ export async function POST(
         headers: { authorization: `Bearer ${token}` },
       });
     }
-    await clearSession();
+    await clearSession(request);
     return Response.json({ ok: true });
   }
 
@@ -61,7 +64,7 @@ export async function POST(
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ action: string }> },
 ) {
   const { action } = await context.params;
@@ -78,7 +81,7 @@ export async function GET(
     headers: { authorization: `Bearer ${token}` },
   });
   if (result.status === 401) {
-    await clearSession();
+    await clearSession(request);
   }
   return Response.json(result.body, { status: result.status });
 }

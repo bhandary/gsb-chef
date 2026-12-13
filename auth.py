@@ -5,11 +5,6 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError
-from argon2.low_level import Type
-
-_HASHER = PasswordHasher(type=Type.ID)
 _SESSION_TTL = timedelta(days=14)
 
 
@@ -19,17 +14,6 @@ class AuthError(Exception):
         self.code = code
         self.message = message
         self.status_code = status_code
-
-
-def hash_password(password: str) -> str:
-    return _HASHER.hash(password)
-
-
-def verify_password(password_hash: str, password: str) -> bool:
-    try:
-        return _HASHER.verify(password_hash, password)
-    except VerificationError:
-        return False
 
 
 def hash_token(token: str) -> str:
@@ -163,7 +147,7 @@ def login_with_google(email: str, google_sub: str) -> dict[str, str]:
             (subject,),
         ).fetchone()
         by_email = conn.execute(
-            "SELECT id, email, google_sub FROM users WHERE email = ?",
+            "SELECT id, email, google_sub, email_verified_at FROM users WHERE email = ?",
             (cleaned,),
         ).fetchone()
         now = _iso(_now())
@@ -209,6 +193,12 @@ def login_with_google(email: str, google_sub: str) -> dict[str, str]:
                     "This email is linked to a different Google account.",
                     409,
                 )
+            if not by_email["email_verified_at"]:
+                raise AuthError(
+                    "conflict",
+                    "This email is already registered.",
+                    409,
+                )
             conn.execute(
                 """
                 UPDATE users
@@ -219,11 +209,7 @@ def login_with_google(email: str, google_sub: str) -> dict[str, str]:
             )
             user_id = int(by_email["id"])
         else:
-            password_hash = (
-                hash_password(secrets.token_urlsafe(32))
-                if _password_column_not_null(conn)
-                else None
-            )
+            password_hash = "" if _password_column_not_null(conn) else None
             try:
                 cursor = conn.execute(
                     """
@@ -240,6 +226,7 @@ def login_with_google(email: str, google_sub: str) -> dict[str, str]:
                     409,
                 ) from exc
             user_id = int(cursor.lastrowid)
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         token = _create_session(conn, user_id)
         return {"email": cleaned, "token": token}
     finally:

@@ -5,9 +5,9 @@ one with:
 
     python -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())"
 
-Ciphertexts are bound to the owning user_id as AEAD associated data, so a
-blob copied onto another user's row will not decrypt. Plaintext keys are
-never logged.
+Ciphertexts are bound to `user_id:key_type` as AEAD associated data, so a
+blob copied onto another user's row, or swapped between openai and tavily
+on the same row, will not decrypt. Plaintext keys are never logged.
 """
 
 from __future__ import annotations
@@ -72,16 +72,22 @@ def require_encryption_key() -> bytes:
     return _CACHED_KEY
 
 
-def _encrypt(plaintext: str, user_id: int) -> str:
+def _aad(user_id: int, name: str) -> bytes:
+    if name not in _KEY_NAMES:
+        raise auth.AuthError("invalid", "Unknown key type.", 500)
+    return f"{user_id}:{name}".encode("ascii")
+
+
+def _encrypt(plaintext: str, user_id: int, name: str) -> str:
     nonce = os.urandom(12)
     aesgcm = AESGCM(require_encryption_key())
     ciphertext = aesgcm.encrypt(
-        nonce, plaintext.encode("utf-8"), str(user_id).encode("ascii")
+        nonce, plaintext.encode("utf-8"), _aad(user_id, name)
     )
     return base64.urlsafe_b64encode(nonce + ciphertext).decode("ascii")
 
 
-def _decrypt(blob: str, user_id: int) -> str:
+def _decrypt(blob: str, user_id: int, name: str) -> str:
     try:
         raw = base64.urlsafe_b64decode(blob.encode("ascii"))
     except Exception as exc:
@@ -91,7 +97,7 @@ def _decrypt(blob: str, user_id: int) -> str:
     nonce, ciphertext = raw[:12], raw[12:]
     try:
         plaintext = AESGCM(require_encryption_key()).decrypt(
-            nonce, ciphertext, str(user_id).encode("ascii")
+            nonce, ciphertext, _aad(user_id, name)
         )
     except InvalidTag as exc:
         raise auth.AuthError("invalid", "Stored API key could not be decrypted.", 500) from exc
@@ -160,9 +166,9 @@ def decrypted_keys(user_id: int) -> dict[str, str]:
     if row is None:
         return keys
     if row["openai_ciphertext"]:
-        keys["openai_api_key"] = _decrypt(row["openai_ciphertext"], user_id)
+        keys["openai_api_key"] = _decrypt(row["openai_ciphertext"], user_id, "openai")
     if row["tavily_ciphertext"]:
-        keys["tavily_api_key"] = _decrypt(row["tavily_ciphertext"], user_id)
+        keys["tavily_api_key"] = _decrypt(row["tavily_ciphertext"], user_id, "tavily")
     return keys
 
 
@@ -187,14 +193,14 @@ def update_keys(user_id: int, openai: object = None, tavily: object = None) -> d
                 openai_ct = None
                 openai_suffix = None
             else:
-                openai_ct = _encrypt(openai_value, user_id)
+                openai_ct = _encrypt(openai_value, user_id, "openai")
                 openai_suffix = last4(openai_value)
         if tavily_value is not None:
             if tavily_value == "":
                 tavily_ct = None
                 tavily_suffix = None
             else:
-                tavily_ct = _encrypt(tavily_value, user_id)
+                tavily_ct = _encrypt(tavily_value, user_id, "tavily")
                 tavily_suffix = last4(tavily_value)
 
         now = auth._iso(auth._now())

@@ -1,11 +1,14 @@
 import base64
 import logging
+import os
 
 import pytest
 from starlette.testclient import TestClient
 
 import auth
+import auth_app
 from auth_app import app
+from service_auth import HEADER as SERVICE_TOKEN_HEADER
 from user_keys import (
     decrypted_keys,
     last4,
@@ -39,6 +42,13 @@ def _user(email: str, sub: str) -> tuple[int, str]:
     return user["id"], session["token"]
 
 
+def _material_headers(token: str) -> dict[str, str]:
+    return {
+        "Authorization": f"Bearer {token}",
+        SERVICE_TOKEN_HEADER: os.environ["GSB_SERVICE_TOKEN"],
+    }
+
+
 def test_encryption_round_trip(database):
     user_id, _token = _user("cook@example.com", "sub-1")
     update_keys(user_id, openai=OPENAI_A, tavily=TAVILY_A)
@@ -64,6 +74,31 @@ def test_encryption_round_trip(database):
     assert TAVILY_A not in row["tavily_ciphertext"]
     assert row["openai_last4"] == last4(OPENAI_A)
     assert row["tavily_last4"] == last4(TAVILY_A)
+
+
+def test_swapped_openai_and_tavily_ciphertexts_do_not_decrypt(database):
+    user_id, _token = _user("cook@example.com", "sub-1")
+    update_keys(user_id, openai=OPENAI_A, tavily=TAVILY_A)
+    conn = auth.connect()
+    try:
+        row = conn.execute(
+            "SELECT openai_ciphertext, tavily_ciphertext FROM user_api_keys WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+        conn.execute(
+            """
+            UPDATE user_api_keys
+            SET openai_ciphertext = ?, tavily_ciphertext = ?
+            WHERE user_id = ?
+            """,
+            (row["tavily_ciphertext"], row["openai_ciphertext"], user_id),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    with pytest.raises(auth.AuthError) as exc:
+        decrypted_keys(user_id)
+    assert "decrypt" in exc.value.message.lower()
 
 
 def test_ciphertext_cannot_be_moved_to_another_user(database):
@@ -114,14 +149,14 @@ def test_per_user_isolation(database):
     assert status_b.json()["openai"]["last4"] == last4(OPENAI_B)
     material_a = client.get(
         "/auth/keys/material",
-        headers={"Authorization": f"Bearer {token_a}"},
+        headers=_material_headers(token_a),
     )
     assert material_a.json()["openai_api_key"] == OPENAI_A
     assert OPENAI_B not in material_a.text
     assert TAVILY_B not in material_a.text
     material_b = client.get(
         "/auth/keys/material",
-        headers={"Authorization": f"Bearer {token_b}"},
+        headers=_material_headers(token_b),
     )
     assert material_b.json()["openai_api_key"] == OPENAI_B
     assert OPENAI_A not in material_b.text
@@ -143,7 +178,7 @@ def test_no_key_handling(database):
     }
     material = client.get(
         "/auth/keys/material",
-        headers={"Authorization": f"Bearer {token}"},
+        headers=_material_headers(token),
     )
     assert material.json() == {"openai_api_key": "", "tavily_api_key": ""}
 
@@ -214,5 +249,66 @@ def test_unauthenticated_key_routes_are_rejected(database):
     client = TestClient(app)
     assert client.get("/auth/keys").status_code == 401
     assert client.put("/auth/keys", json={"openai": OPENAI_A}).status_code == 401
-    assert client.get("/auth/keys/material").status_code == 401
+    assert client.get("/auth/keys/material").status_code == 403
     assert OPENAI_A not in client.put("/auth/keys", json={"openai": OPENAI_A}).text
+
+
+def test_material_rejects_a_session_without_the_service_token(database):
+    _user_id, token = _user("cook@example.com", "sub-1")
+    update_keys(_user_id, openai=OPENAI_A)
+    client = TestClient(app)
+    response = client.get(
+        "/auth/keys/material",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 403
+    assert OPENAI_A not in response.text
+    assert "openai_api_key" not in response.text
+
+
+def test_material_rejects_the_wrong_service_token(database):
+    _user_id, token = _user("cook@example.com", "sub-1")
+    update_keys(_user_id, openai=OPENAI_A)
+    client = TestClient(app)
+    response = client.get(
+        "/auth/keys/material",
+        headers={
+            "Authorization": f"Bearer {token}",
+            SERVICE_TOKEN_HEADER: "wrong-service-token-xx",
+        },
+    )
+    assert response.status_code == 403
+    assert OPENAI_A not in response.text
+
+
+def test_material_refuses_when_service_token_is_unset(database, monkeypatch):
+    _user_id, token = _user("cook@example.com", "sub-1")
+    update_keys(_user_id, openai=OPENAI_A)
+    monkeypatch.delenv("GSB_SERVICE_TOKEN", raising=False)
+    client = TestClient(app)
+    response = client.get(
+        "/auth/keys/material",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert response.status_code == 503
+    assert "GSB_SERVICE_TOKEN" in response.json()["error"]
+    assert OPENAI_A not in response.text
+
+
+def test_auth_app_startup_fails_without_encryption_key(database, monkeypatch):
+    monkeypatch.delenv("GSB_ENCRYPTION_KEY", raising=False)
+    reset_encryption_key_cache()
+    with pytest.raises(SystemExit) as exc:
+        auth_app.run_startup_checks()
+    assert "GSB_ENCRYPTION_KEY" in str(exc.value)
+
+
+def test_auth_app_startup_fails_without_service_token(database, monkeypatch):
+    monkeypatch.delenv("GSB_SERVICE_TOKEN", raising=False)
+    with pytest.raises(SystemExit) as exc:
+        auth_app.run_startup_checks()
+    assert "GSB_SERVICE_TOKEN" in str(exc.value)
+
+
+def test_uvicorn_app_lifespan_runs_startup_checks():
+    assert auth_app.app.router.lifespan_context is auth_app.lifespan

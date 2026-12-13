@@ -169,6 +169,46 @@ def test_model_middleware_reports_the_account_key(monkeypatch):
     assert "sk-env-should-not-be-used" not in str(exc.value)
 
 
+def test_authenticate_rejects_a_forged_session_token(monkeypatch):
+    monkeypatch.setenv("AUTH_API_URL", "http://auth.test")
+    monkeypatch.setenv("GSB_SERVICE_TOKEN", "test-service-token-not-a-secret")
+    seen = {}
+
+    class DummyClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def get(self, url, headers):
+            seen["url"] = url
+            seen["authorization"] = headers["authorization"]
+            seen["service"] = headers["x-gsb-service-token"]
+
+            class Response:
+                status_code = 401
+
+                def json(self):
+                    return {"error": "Sign in required."}
+
+            return Response()
+
+    monkeypatch.setattr("httpx.AsyncClient", DummyClient)
+
+    async def run():
+        return await server_auth.authenticate({b"x-gsb-session": b"forged-token"})
+
+    user = asyncio.run(run())
+    assert user == {"identity": "anonymous"}
+    assert "provider_key_id" not in user
+    assert seen["authorization"] == "Bearer forged-token"
+    assert seen["service"] == "test-service-token-not-a-secret"
+
+
 def test_agent_loads_only_the_requesting_users_keys(database, monkeypatch):
     session_a = auth.login_with_google("a@example.com", "sub-a")
     session_b = auth.login_with_google("b@example.com", "sub-b")

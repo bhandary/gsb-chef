@@ -51,8 +51,9 @@ def test_google_returning_user_matches_sub(database):
     finally:
         conn.close()
     assert count == 1
-    assert sessions == 2
-    assert auth.current_user(first["token"])["email"] == "cook@example.com"
+    assert sessions == 1
+    with pytest.raises(auth.AuthError):
+        auth.current_user(first["token"])
     assert auth.current_user(second["token"])["email"] == "cook@example.com"
 
 
@@ -70,15 +71,16 @@ def test_google_returning_user_matches_sub_after_email_change(database):
     assert rows[0]["google_sub"] == "google-sub-1"
 
 
-def test_google_links_an_existing_email_account(database):
+def test_google_links_an_existing_verified_email_account(database):
+    verified = datetime.now(timezone.utc).isoformat()
     conn = auth.connect()
     try:
         conn.execute(
             """
             INSERT INTO users (email, password_hash, email_verified_at, created_at)
-            VALUES (?, NULL, NULL, ?)
+            VALUES (?, NULL, ?, ?)
             """,
-            ("cook@example.com", datetime.now(timezone.utc).isoformat()),
+            ("cook@example.com", verified, verified),
         )
         conn.commit()
         existing_id = conn.execute("SELECT id FROM users").fetchone()["id"]
@@ -96,6 +98,40 @@ def test_google_links_an_existing_email_account(database):
     assert row["id"] == existing_id
     assert row["google_sub"] == "google-sub-1"
     assert row["email_verified_at"]
+
+
+def test_google_does_not_link_an_unverified_email_account(database):
+    conn = auth.connect()
+    try:
+        conn.execute(
+            """
+            INSERT INTO users (email, password_hash, email_verified_at, created_at)
+            VALUES (?, NULL, NULL, ?)
+            """,
+            ("cook@example.com", datetime.now(timezone.utc).isoformat()),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    with pytest.raises(auth.AuthError) as exc:
+        auth.login_with_google("cook@example.com", "google-sub-1")
+    assert exc.value.status_code == 409
+    conn = auth.connect()
+    try:
+        row = conn.execute("SELECT google_sub, email_verified_at FROM users").fetchone()
+    finally:
+        conn.close()
+    assert row["google_sub"] is None
+    assert row["email_verified_at"] is None
+
+
+def test_google_login_rotates_existing_sessions(database):
+    first = auth.login_with_google("cook@example.com", "google-sub-1")
+    second = auth.login_with_google("cook@example.com", "google-sub-1")
+    with pytest.raises(auth.AuthError) as exc:
+        auth.current_user(first["token"])
+    assert exc.value.status_code == 401
+    assert auth.current_user(second["token"]) == {"email": "cook@example.com"}
 
 
 def test_google_rejects_sub_linked_to_another_email(database):

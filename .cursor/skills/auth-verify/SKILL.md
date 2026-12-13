@@ -19,8 +19,8 @@ Google OpenID Connect is the only sign-in. Email verification tokens and SMTP ar
 
 - First Google login creates a `users` row with `google_sub` and `email_verified_at`. Returning users match `google_sub`, then verified email.
 - Session tokens are stored as SHA-256 (`sessions.token_hash`). The SQLite file does not contain the raw session token.
-- `GET /auth/keys` returns `{ set, last4 }` only. `PUT /auth/keys` never echoes plaintext. Ciphertext in `user_api_keys` is not the raw key. Ciphertext is bound to `user_id` as AEAD associated data.
-- User A cannot read or decrypt user B's keys. `/auth/keys/material` returns plaintext only for the Bearer session's user, and is not proxied by the Next.js UI.
+- `GET /auth/keys` returns `{ set, last4 }` only. `PUT /auth/keys` never echoes plaintext. Ciphertext in `user_api_keys` is not the raw key. Ciphertext is bound to `user_id:openai` or `user_id:tavily` as AEAD associated data.
+- User A cannot read or decrypt user B's keys. `/auth/keys/material` requires `X-Gsb-Service-Token` matching `GSB_SERVICE_TOKEN` in addition to the Bearer session, and is not proxied by the Next.js UI.
 - The agent does not fall back to `OPENAI_API_KEY` / `TAVILY_API_KEY`. Missing keys raise `MissingAPIKeyError` mentioning Settings.
 
 ## What this does not cover

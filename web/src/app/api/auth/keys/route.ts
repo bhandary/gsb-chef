@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 
 import { SESSION_COOKIE, authApiUrl } from "@/lib/auth-api";
+import { isSameOrigin } from "@/lib/same-origin.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -47,6 +48,9 @@ export async function GET() {
 }
 
 export async function PUT(request: Request) {
+  if (!isSameOrigin(request.url, request.headers.get("origin"))) {
+    return Response.json({ error: "Forbidden." }, { status: 403 });
+  }
   const token = await sessionToken();
   if (!token) {
     return Response.json({ error: "Sign in required." }, { status: 401 });

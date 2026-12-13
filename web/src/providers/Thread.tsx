@@ -1,5 +1,4 @@
 import { validate } from "uuid";
-import { getApiKey } from "@/lib/api-key";
 import { resolveApiUrl } from "@/lib/resolve-api-url";
 import { Thread } from "@langchain/langgraph-sdk";
 import { useQueryState } from "nuqs";
@@ -56,7 +55,7 @@ export function ThreadProvider({ children }: { children: ReactNode }) {
     if (!finalApiUrl || !resolvedAssistantId) return [];
     const client = createClient(
       finalApiUrl,
-      getApiKey(finalApiUrl) ?? undefined,
+      undefined,
       authScheme || undefined,
     );
 

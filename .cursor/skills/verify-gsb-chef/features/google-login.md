@@ -35,5 +35,5 @@ Preconditions:
 - `launch.sh` sets `GOOGLE_CLIENT_ID` empty so a developer `.env` cannot turn Google on during a default launch.
 - The redirect URI is on the web origin, not port 8000. `APP_BASE_URL` must be the origin the browser is using, without a path or a trailing slash.
 - A real Google login needs an OAuth client whose authorized redirect URIs include that callback. This skill does not complete one.
-- `gsb_session` is httpOnly. The proxy reads it from the cookie header and asks the auth server `/auth/me`. Do not send the cookie value to LangGraph yourself, and do not log it.
+- `gsb_session` and `gsb_oauth` are httpOnly. The proxy reads `gsb_session` from the cookie header and asks the auth server `/auth/me`. Do not send the cookie value to LangGraph yourself, and do not log it.
 - The authorization code arrives on the callback query string. The Next route posts it to the auth server and must not print it.

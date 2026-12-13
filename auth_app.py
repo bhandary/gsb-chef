@@ -1,5 +1,6 @@
 import logging
 import os
+from contextlib import asynccontextmanager
 
 from dotenv import load_dotenv
 from starlette.applications import Starlette
@@ -12,6 +13,7 @@ from starlette.routing import Route
 import auth
 import feedback
 import google_oidc
+import service_auth
 import user_keys
 
 
@@ -129,7 +131,13 @@ async def put_keys(request: Request) -> JSONResponse:
 
 
 async def get_key_material(request: Request) -> JSONResponse:
-    """Internal: decrypted keys for the agent service. Not proxied by the web UI."""
+    """Internal: decrypted keys for the agent. Requires GSB_SERVICE_TOKEN."""
+    try:
+        service_auth.check_service_token(
+            request.headers.get(service_auth.HEADER) or ""
+        )
+    except auth.AuthError as exc:
+        return _error(exc)
     user = _require_user(request)
     if isinstance(user, JSONResponse):
         return user
@@ -140,7 +148,23 @@ async def get_key_material(request: Request) -> JSONResponse:
     return JSONResponse(keys)
 
 
+def run_startup_checks() -> None:
+    try:
+        user_keys.require_encryption_key()
+        service_auth.require_service_token()
+    except auth.AuthError as exc:
+        raise SystemExit(exc.message) from exc
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    _configure_logging()
+    run_startup_checks()
+    yield
+
+
 app = Starlette(
+    lifespan=lifespan,
     routes=[
         Route("/auth/logout", logout, methods=["POST"]),
         Route("/auth/me", me, methods=["GET"]),
@@ -197,10 +221,7 @@ def main() -> None:
     import uvicorn
 
     _configure_logging()
-    try:
-        user_keys.require_encryption_key()
-    except user_keys.EncryptionKeyError as exc:
-        raise SystemExit(exc.message) from exc
+    run_startup_checks()
     uvicorn.run(
         app,
         host=os.getenv("AUTH_HOST", "127.0.0.1"),

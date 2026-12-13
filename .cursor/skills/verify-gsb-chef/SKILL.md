@@ -35,10 +35,12 @@ The script creates `verification-runs/<UTC stamp>/` with an empty `data/` direct
 APP_BASE_URL=http://127.0.0.1:3000 \
   GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET= GOOGLE_DISCOVERY_URL= \
   GSB_ENCRYPTION_KEY="<generated 32-byte urlsafe-base64>" \
+  GSB_SERVICE_TOKEN="<generated token_urlsafe(32)>" \
   GSB_AUTH_DB="$RUN/data/auth.db" AUTH_HOST=127.0.0.1 AUTH_PORT=8000 \
   .venv/bin/python -m auth_app
 
-AUTH_API_URL=http://127.0.0.1:8000 LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false \
+AUTH_API_URL=http://127.0.0.1:8000 GSB_SERVICE_TOKEN="<same generated token>" \
+  LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false \
   .venv/bin/langgraph dev --no-browser --host 127.0.0.1 --port 2024
 
 cd web
@@ -49,7 +51,7 @@ NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api NEXT_PUBLIC_ASSISTANT_ID=agent \
 
 Next.js 16, when this machine is detected as an agent and a security advisory applies to the installed version, exits that first `next dev`. The web log then contains `Retry the same command to continue the original task.` That process can answer HTTP 200 before it exits. `launch.sh` does not treat that response as ready. It starts the same `next dev` command once more, writes the new process group into `instance.json`, and runs the ready checks against the process that stayed up. It does not upgrade Next.js. A second exit is a launch failure.
 
-`GOOGLE_CLIENT_ID` is set empty in the auth process environment so a developer `.env` cannot turn Google on during a default launch. The sign-in card then shows that Google is not configured. `launch.sh` generates a one-off `GSB_ENCRYPTION_KEY` for that run.
+`GOOGLE_CLIENT_ID` is set empty in the auth process environment so a developer `.env` cannot turn Google on during a default launch. The sign-in card then shows that Google is not configured. `launch.sh` generates a one-off `GSB_ENCRYPTION_KEY` and `GSB_SERVICE_TOKEN` for that run.
 
 `APP_BASE_URL=http://127.0.0.1:3000` is the Google redirect origin. `web/next.config.mjs` allows the dev origin `127.0.0.1`, which is required for the page to hydrate at that host.
 
