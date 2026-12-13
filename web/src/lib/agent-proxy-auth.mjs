@@ -1,5 +1,12 @@
 const SESSION_COOKIE = "gsb_session";
-const FORWARDED_HEADERS = ["content-type", "accept", "content-length"];
+const FORWARDED_HEADERS = [
+  "content-type",
+  "accept",
+  "content-length",
+  "last-event-id",
+  "x-auth-scheme",
+  "prefer",
+];
 
 export function headersForLangGraph(requestHeaders, sessionToken) {
   const out = {};

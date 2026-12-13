@@ -65,15 +65,23 @@ test("proxy forwards session and content headers, not cookie or authorization", 
       cookie: "gsb_session=abc",
       authorization: "Bearer stolen",
       "content-type": "application/json",
-      accept: "application/json",
+      accept: "text/event-stream",
+      "Last-Event-ID": "42-0",
+      "X-Auth-Scheme": "langsmith-api-key",
+      Prefer: "return=minimal",
       "x-gsb-service-token": "should-not-forward",
+      "x-api-key": "should-not-forward",
     }),
     "session-token",
   );
   assert.equal(headers.cookie, undefined);
   assert.equal(headers.authorization, undefined);
   assert.equal(headers["x-gsb-service-token"], undefined);
+  assert.equal(headers["x-api-key"], undefined);
   assert.equal(headers["x-gsb-session"], "session-token");
   assert.equal(headers["content-type"], "application/json");
-  assert.equal(headers.accept, "application/json");
+  assert.equal(headers.accept, "text/event-stream");
+  assert.equal(headers["last-event-id"], "42-0");
+  assert.equal(headers["x-auth-scheme"], "langsmith-api-key");
+  assert.equal(headers.prefer, "return=minimal");
 });
