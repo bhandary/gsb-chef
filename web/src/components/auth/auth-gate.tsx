@@ -16,13 +16,7 @@ function GoHome() {
   );
 }
 
-export function AuthGate({
-  children,
-  initialMode = "signup",
-}: {
-  children?: ReactNode;
-  initialMode?: "signup" | "login";
-}) {
+export function AuthGate({ children }: { children?: ReactNode }) {
   const [email, setEmail] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
@@ -54,12 +48,7 @@ export function AuthGate({
     );
   }
   if (!email) {
-    return (
-      <AuthScreen
-        initialMode={initialMode}
-        onAuthenticated={setEmail}
-      />
-    );
+    return <AuthScreen />;
   }
   if (!children) {
     return <GoHome />;

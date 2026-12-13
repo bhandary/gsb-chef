@@ -1,5 +1,4 @@
-import type { NextRequest } from "next/server";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 import { initApiPassthrough } from "langgraph-nextjs-api-passthrough";
 
 import { authorizeAgentProxy } from "@/lib/agent-proxy-auth.mjs";
@@ -7,13 +6,19 @@ import { authorizeAgentProxy } from "@/lib/agent-proxy-auth.mjs";
 // Proxies same-origin /api requests to the recipe server after a session check.
 
 const passthrough = initApiPassthrough({
-  apiUrl: process.env.LANGGRAPH_API_URL ?? "remove-me", // default, if not defined it will attempt to read process.env.LANGGRAPH_API_URL
-  apiKey: process.env.LANGSMITH_API_KEY ?? "remove-me", // default, if not defined it will attempt to read process.env.LANGSMITH_API_KEY
+  apiUrl: process.env.LANGGRAPH_API_URL || "http://127.0.0.1:2024",
+  apiKey: process.env.LANGSMITH_API_KEY ?? "remove-me",
   runtime: "edge", // default
   disableWarningLog: true,
 });
 
 type Handler = (req: NextRequest) => Promise<Response> | Response;
+
+function withSessionHeader(request: NextRequest, sessionToken: string) {
+  const headers = new Headers(request.headers);
+  headers.set("x-gsb-session", sessionToken);
+  return new NextRequest(request, { headers });
+}
 
 async function guarded(request: NextRequest, handler: Handler) {
   const decision = await authorizeAgentProxy({
@@ -24,13 +29,15 @@ async function guarded(request: NextRequest, handler: Handler) {
   if (!decision.ok) {
     return NextResponse.json(decision.body, { status: decision.status });
   }
-  return handler(request);
+  return handler(withSessionHeader(request, decision.sessionToken));
 }
 
 export const GET = (request: NextRequest) => guarded(request, passthrough.GET);
-export const POST = (request: NextRequest) => guarded(request, passthrough.POST);
+export const POST = (request: NextRequest) =>
+  guarded(request, passthrough.POST);
 export const PUT = (request: NextRequest) => guarded(request, passthrough.PUT);
-export const PATCH = (request: NextRequest) => guarded(request, passthrough.PATCH);
+export const PATCH = (request: NextRequest) =>
+  guarded(request, passthrough.PATCH);
 export const DELETE = (request: NextRequest) =>
   guarded(request, passthrough.DELETE);
 export const OPTIONS = passthrough.OPTIONS;

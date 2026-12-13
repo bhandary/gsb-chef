@@ -43,7 +43,11 @@ import {
   ArtifactTitle,
   useArtifactContext,
 } from "./artifact";
-import { LogoutButton, ProviderKeySettings } from "./provider-key-settings";
+import {
+  LogoutButton,
+  MissingKeysPrompt,
+  ProviderKeySettings,
+} from "./provider-key-settings";
 
 function StickyToBottomContent(props: {
   content: ReactNode;
@@ -124,6 +128,7 @@ export function Thread() {
     parseAsBoolean.withDefault(false),
   );
   const [input, setInput] = useState("");
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const {
     contentBlocks,
     setContentBlocks,
@@ -157,7 +162,9 @@ export function Thread() {
       return;
     }
     try {
-      const message = String((stream.error as { message?: string }).message || "")
+      const message = String(
+        (stream.error as { message?: string }).message || "",
+      )
         .replace(/LangGraph/g, "recipe")
         .replace(/LangChain/g, "recipe")
         .replace(/LangSmith/g, "server");
@@ -327,7 +334,10 @@ export function Thread() {
                 )}
               </div>
               <div className="absolute top-2 right-4 flex items-center gap-2">
-                <ProviderKeySettings />
+                <ProviderKeySettings
+                  open={settingsOpen}
+                  onOpenChange={setSettingsOpen}
+                />
                 <LogoutButton />
               </div>
             </div>
@@ -371,7 +381,10 @@ export function Thread() {
 
               <div className="flex items-center gap-4">
                 <div className="flex items-center gap-2">
-                  <ProviderKeySettings />
+                  <ProviderKeySettings
+                    open={settingsOpen}
+                    onOpenChange={setSettingsOpen}
+                  />
                   <LogoutButton />
                 </div>
                 <TooltipIconButton
@@ -435,12 +448,23 @@ export function Thread() {
               footer={
                 <div className="bg-background sticky bottom-0 flex flex-col items-center gap-8">
                   {!chatStarted && (
-                    <div className="flex items-center gap-3">
+                    <div className="flex flex-col items-center gap-3">
                       <h1 className="font-heading text-2xl font-semibold tracking-tight">
                         GSB Chef
                       </h1>
+                      <MissingKeysPrompt
+                        onOpenSettings={() => setSettingsOpen(true)}
+                        refreshToken={settingsOpen}
+                      />
                     </div>
                   )}
+
+                  {chatStarted ? (
+                    <MissingKeysPrompt
+                      onOpenSettings={() => setSettingsOpen(true)}
+                      refreshToken={settingsOpen}
+                    />
+                  ) : null}
 
                   <ScrollToBottom className="animate-in fade-in-0 zoom-in-95 absolute bottom-full left-1/2 mb-4 -translate-x-1/2" />
 

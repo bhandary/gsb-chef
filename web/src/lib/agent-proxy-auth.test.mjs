@@ -44,7 +44,7 @@ test("agent proxy allows a session the auth server accepts", async () => {
       return { ok: true };
     },
   });
-  assert.deepEqual(decision, { ok: true });
+  assert.deepEqual(decision, { ok: true, sessionToken: "live-token" });
 });
 
 test("agent proxy fails closed when the auth server cannot be reached", async () => {

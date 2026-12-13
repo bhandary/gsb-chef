@@ -194,7 +194,7 @@ def _assert_authorize_url(parsed, query):
     assert query["nonce"][0]
     assert query["state"][0] != query["nonce"][0]
     scope = query["scope"][0]
-    assert "openid" in scope and "email" in scope
+    assert "openid" in scope and "email" in scope and "profile" in scope
 
 
 def test_google_button_is_hidden_without_a_client_id(database, client, monkeypatch):
@@ -246,8 +246,6 @@ def test_google_callback_signs_in_and_checks_pkce(google, client, caplog):
     assert row["email_verified_at"]
     assert row["password_hash"] is None
     assert used == 0
-    with pytest.raises(auth.AuthError):
-        auth.login("cook@example.com", "pantry-secret-1")
     blob = database_bytes()
     assert CLIENT_SECRET.encode() not in blob
     assert google.config["last_id_token"].encode() not in blob
@@ -314,12 +312,18 @@ def test_google_callback_rejects_an_unverified_email(google, client):
     _assert_token_was_checked(google, response)
 
 
-def test_google_login_links_an_existing_password_account(google, client, caplog):
+def test_google_login_links_an_existing_email_account(google, client, caplog):
     caplog.set_level(logging.INFO, logger="gsb.auth")
-    password = "pantry-secret-1"
-    auth.signup("cook@example.com", password)
     before = auth.connect()
     try:
+        before.execute(
+            """
+            INSERT INTO users (email, password_hash, email_verified_at, created_at)
+            VALUES (?, NULL, NULL, ?)
+            """,
+            ("cook@example.com", "2026-01-01T00:00:00+00:00"),
+        )
+        before.commit()
         existing = before.execute(
             "SELECT id, password_hash, email_verified_at, google_sub FROM users"
         ).fetchone()
@@ -327,9 +331,6 @@ def test_google_login_links_an_existing_password_account(google, client, caplog)
         before.close()
     assert existing["email_verified_at"] is None
     assert existing["google_sub"] is None
-    with pytest.raises(auth.AuthError) as blocked:
-        auth.login("cook@example.com", password)
-    assert blocked.value.status_code == 403
 
     _parsed, query = _start(client)
     response = _callback(client, google, query)
@@ -342,13 +343,9 @@ def test_google_login_links_an_existing_password_account(google, client, caplog)
     finally:
         after.close()
     assert linked["id"] == existing["id"]
-    assert linked["password_hash"] == existing["password_hash"]
-    assert linked["password_hash"].startswith("$argon2id$")
+    assert linked["password_hash"] is None
     assert linked["google_sub"] == "google-sub-1"
     assert linked["email_verified_at"]
-    signed_in = auth.login("cook@example.com", password)
-    assert signed_in["email"] == "cook@example.com"
-    assert password.encode() not in database_bytes()
 
 
 def test_legacy_password_column_can_store_a_google_only_user(tmp_path, monkeypatch):
@@ -379,5 +376,4 @@ def test_legacy_password_column_can_store_a_google_only_user(tmp_path, monkeypat
         conn.close()
     assert row["google_sub"] == "sub-legacy"
     assert row["password_hash"].startswith("$argon2id$")
-    with pytest.raises(auth.AuthError):
-        auth.login("legacy@example.com", "pantry-secret-1")
+    assert auth.current_user(result["token"])["email"] == "legacy@example.com"

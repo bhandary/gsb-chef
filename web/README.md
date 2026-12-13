@@ -4,4 +4,4 @@ This directory is [Agent Chat UI](https://github.com/langchain-ai/agent-chat-ui)
 
 It is MIT licensed. Copyright (c) 2025 Brace Sproul. The license is in `LICENSE`.
 
-GSB Chef adds email sign-up and settings for the OpenAI and Tavily keys. Setup and run instructions are in the repository README.
+GSB Chef adds Google sign-in and per-account OpenAI and Tavily key settings. Setup and run instructions are in the repository README.

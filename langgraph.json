@@ -8,7 +8,7 @@
   },
   "http": {
     "configurable_headers": {
-      "excludes": ["x-openai-api-key", "x-tavily-api-key"]
+      "excludes": ["x-openai-api-key", "x-tavily-api-key", "x-gsb-session", "cookie"]
     }
   },
   "env": ".env"

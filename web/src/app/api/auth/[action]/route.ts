@@ -1,5 +1,9 @@
 import { cookies } from "next/headers";
-import { SESSION_COOKIE, authApiUrl, sessionCookieOptions } from "@/lib/auth-api";
+import {
+  SESSION_COOKIE,
+  authApiUrl,
+  sessionCookieOptions,
+} from "@/lib/auth-api";
 
 export const dynamic = "force-dynamic";
 
@@ -30,18 +34,13 @@ async function proxy(
   return { status: response.status, body };
 }
 
-async function setSession(token: string) {
-  const jar = await cookies();
-  jar.set(SESSION_COOKIE, token, sessionCookieOptions());
-}
-
 async function clearSession() {
   const jar = await cookies();
   jar.set(SESSION_COOKIE, "", { ...sessionCookieOptions(), maxAge: 0 });
 }
 
 export async function POST(
-  request: Request,
+  _request: Request,
   context: { params: Promise<{ action: string }> },
 ) {
   const { action } = await context.params;
@@ -58,24 +57,6 @@ export async function POST(
     return Response.json({ ok: true });
   }
 
-  const payload = await request.text();
-  if (action === "signup") {
-    const result = await proxy("/auth/signup", { method: "POST", body: payload });
-    return Response.json(result.body, { status: result.status });
-  }
-  if (action === "login" || action === "verify") {
-    const result = await proxy(`/auth/${action}`, {
-      method: "POST",
-      body: payload,
-    });
-    const token = result.body.token;
-    if (result.status < 400 && typeof token === "string") {
-      await setSession(token);
-      const { token: _token, ...safe } = result.body;
-      return Response.json(safe, { status: result.status });
-    }
-    return Response.json(result.body, { status: result.status });
-  }
   return Response.json({ error: "Not found." }, { status: 404 });
 }
 

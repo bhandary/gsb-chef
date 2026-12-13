@@ -24,11 +24,6 @@ import { Switch } from "@/components/ui/switch";
 import { ArrowRight } from "lucide-react";
 import { PasswordInput } from "@/components/ui/password-input";
 import { getApiKey, setApiKey as storeApiKey } from "@/lib/api-key";
-import {
-  ProviderKeys,
-  readProviderKeys,
-  writeProviderKeys,
-} from "@/lib/provider-keys";
 import { resolveApiUrl } from "@/lib/resolve-api-url";
 import { useThreads } from "./Thread";
 import { toast } from "sonner";
@@ -72,15 +67,6 @@ function readStreamHistory(stream: { history?: unknown }): unknown[] {
   }
 }
 
-type ProviderKeyContextType = {
-  apiUrl: string;
-  keys: ProviderKeys;
-  setKeys: (keys: ProviderKeys) => void;
-};
-const ProviderKeyContext = createContext<ProviderKeyContextType | undefined>(
-  undefined,
-);
-
 async function sleep(ms = 4000) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -112,30 +98,26 @@ const StreamSession = ({
   apiUrl,
   assistantId,
   authScheme,
-  providerKeys,
 }: {
   children: ReactNode;
   apiKey: string | null;
   apiUrl: string;
   assistantId: string;
   authScheme?: string;
-  providerKeys: ProviderKeys;
 }) => {
   const [threadId, setThreadId] = useQueryState("threadId");
   const { getThreads, setThreads } = useThreads();
   const defaultHeaders = useMemo(() => {
     const headers: Record<string, string> = {};
     if (authScheme) headers["X-Auth-Scheme"] = authScheme;
-    if (providerKeys.openai) headers["X-OpenAI-Api-Key"] = providerKeys.openai;
-    if (providerKeys.tavily) headers["X-Tavily-Api-Key"] = providerKeys.tavily;
     return headers;
-  }, [authScheme, providerKeys.openai, providerKeys.tavily]);
+  }, [authScheme]);
   const messagesRef = useRef<Message[]>([]);
   const idsBeforeRun = useRef<Set<string>>(new Set());
   const activeRunId = useRef<string | null>(null);
-  const [traceByMessageId, setTraceByMessageId] = useState<Record<string, string>>(
-    {},
-  );
+  const [traceByMessageId, setTraceByMessageId] = useState<
+    Record<string, string>
+  >({});
   const streamValue = useTypedStream({
     apiUrl,
     apiKey: apiKey ?? undefined,
@@ -146,7 +128,9 @@ const StreamSession = ({
     onCreated: (run) => {
       activeRunId.current = run.run_id;
       idsBeforeRun.current = new Set(
-        messagesRef.current.flatMap((message) => (message.id ? [message.id] : [])),
+        messagesRef.current.flatMap((message) =>
+          message.id ? [message.id] : [],
+        ),
       );
     },
     onCustomEvent: (event, options) => {
@@ -247,20 +231,6 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
   const finalAuthScheme = authScheme || envAuthScheme || "";
 
   const apiKey = useMemo(() => getApiKey(finalApiUrl) || "", [finalApiUrl]);
-  const [providerKeys, setProviderKeysState] = useState<ProviderKeys>({
-    openai: "",
-    tavily: "",
-  });
-
-  useEffect(() => {
-    setProviderKeysState(readProviderKeys(finalApiUrl || DEFAULT_API_URL));
-  }, [finalApiUrl]);
-
-  const setProviderKeys = (keys: ProviderKeys) => {
-    const targetUrl = finalApiUrl || DEFAULT_API_URL;
-    writeProviderKeys(targetUrl, keys);
-    setProviderKeysState(keys);
-  };
 
   // Show the form if we: don't have an API URL, or don't have an assistant ID
   if (!finalApiUrl || !finalAssistantId) {
@@ -287,13 +257,9 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
               const apiUrl = formData.get("apiUrl") as string;
               const assistantId = formData.get("assistantId") as string;
               const apiKey = formData.get("apiKey") as string;
-              const openai = String(formData.get("openai") || "");
-              const tavily = String(formData.get("tavily") || "");
 
               setApiUrl(apiUrl);
               storeApiKey(apiUrl, apiKey);
-              writeProviderKeys(apiUrl, { openai, tavily });
-              setProviderKeysState({ openai, tavily });
               setAssistantId(assistantId);
               setAuthScheme(isAgentBuilder ? AGENT_BUILDER_AUTH_SCHEME : "");
 
@@ -340,47 +306,14 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
               <Label htmlFor="apiKey">Server API key</Label>
               <p className="text-muted-foreground text-sm">
                 This is <strong>NOT</strong> required if using a local server.
-                This value is stored in your browser's local storage and is
-                only used to authenticate requests sent to your server.
+                This value is stored in your browser's local storage and is only
+                used to authenticate requests sent to your server.
               </p>
               <PasswordInput
                 id="apiKey"
                 name="apiKey"
                 defaultValue={apiKey ?? ""}
                 className="bg-card"
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="openai">OpenAI API key</Label>
-              <p className="text-muted-foreground text-sm">
-                Optional here. Saved in this browser&apos;s localStorage and
-                sent with each chat request. Leave blank to use OPENAI_API_KEY
-                on the agent server.
-              </p>
-              <PasswordInput
-                id="openai"
-                name="openai"
-                defaultValue={providerKeys.openai}
-                className="bg-card"
-                placeholder="sk-..."
-                autoComplete="off"
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="tavily">Tavily API key</Label>
-              <p className="text-muted-foreground text-sm">
-                Optional here. Same browser storage as the OpenAI key. Leave
-                blank to use TAVILY_API_KEY on the agent server.
-              </p>
-              <PasswordInput
-                id="tavily"
-                name="tavily"
-                defaultValue={providerKeys.tavily}
-                className="bg-card"
-                placeholder="tvly-..."
-                autoComplete="off"
               />
             </div>
 
@@ -418,23 +351,14 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
   }
 
   return (
-    <ProviderKeyContext.Provider
-      value={{
-        apiUrl: finalApiUrl,
-        keys: providerKeys,
-        setKeys: setProviderKeys,
-      }}
+    <StreamSession
+      apiKey={apiKey}
+      apiUrl={finalApiUrl}
+      assistantId={finalAssistantId}
+      authScheme={finalAuthScheme || undefined}
     >
-      <StreamSession
-        apiKey={apiKey}
-        apiUrl={finalApiUrl}
-        assistantId={finalAssistantId}
-        authScheme={finalAuthScheme || undefined}
-        providerKeys={providerKeys}
-      >
-        {children}
-      </StreamSession>
-    </ProviderKeyContext.Provider>
+      {children}
+    </StreamSession>
   );
 };
 
@@ -443,14 +367,6 @@ export const useStreamContext = (): StreamContextType => {
   const context = useContext(StreamContext);
   if (context === undefined) {
     throw new Error("useStreamContext must be used within a StreamProvider");
-  }
-  return context;
-};
-
-export const useProviderKeys = (): ProviderKeyContextType => {
-  const context = useContext(ProviderKeyContext);
-  if (context === undefined) {
-    throw new Error("useProviderKeys must be used within a StreamProvider");
   }
   return context;
 };

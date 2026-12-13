@@ -1,3 +1,5 @@
+export function readSessionToken(cookieHeader: string | null): string;
+
 export function authorizeAgentProxy(input: {
   cookieHeader: string | null;
   authApiUrl: string;
@@ -6,5 +8,6 @@ export function authorizeAgentProxy(input: {
     init?: { headers?: Record<string, string> },
   ) => Promise<{ ok: boolean }>;
 }): Promise<
-  { ok: true } | { ok: false; status: number; body: { error: string } }
+  | { ok: true; sessionToken: string }
+  | { ok: false; status: number; body: { error: string } }
 >;

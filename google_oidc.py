@@ -139,7 +139,7 @@ def google_client_secret() -> str:
 
 
 def google_enabled() -> bool:
-    return bool(google_client_id())
+    return bool(google_client_id() and google_client_secret())
 
 
 def redirect_uri() -> str:

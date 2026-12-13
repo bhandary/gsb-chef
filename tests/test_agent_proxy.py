@@ -20,7 +20,10 @@ def test_langgraph_proxy_route_calls_the_session_check():
     feedback = (ROOT / "web/src/app/api/feedback/route.ts").read_text()
     guard = (ROOT / "web/src/lib/agent-proxy-auth.mjs").read_text()
     callback = (ROOT / "web/src/app/api/auth/google/callback/route.ts").read_text()
+    keys = (ROOT / "web/src/app/api/auth/keys/route.ts").read_text()
+    auth_actions = (ROOT / "web/src/app/api/auth/[action]/route.ts").read_text()
     assert "authorizeAgentProxy" in route
+    assert "x-gsb-session" in route
     assert "authorizeAgentProxy" in feedback
     assert "/feedback" in feedback
     assert "passthrough.GET" in route
@@ -28,5 +31,10 @@ def test_langgraph_proxy_route_calls_the_session_check():
     assert "gsb_session" in guard
     assert "/auth/google/callback" in callback
     assert "SESSION_COOKIE" in callback
+    assert "/auth/keys" in keys
+    assert "/auth/keys/material" not in keys
+    assert "/auth/keys/material" not in auth_actions
+    assert "/auth/signup" not in auth_actions
     assert "console.log" not in callback
     assert "console.log" not in route
+    assert "console.log" not in keys

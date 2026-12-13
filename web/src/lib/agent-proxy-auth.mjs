@@ -17,8 +17,16 @@ function readCookie(header, name) {
   return "";
 }
 
-export async function authorizeAgentProxy({ cookieHeader, authApiUrl, fetchImpl }) {
-  const token = readCookie(cookieHeader, SESSION_COOKIE);
+export function readSessionToken(cookieHeader) {
+  return readCookie(cookieHeader, SESSION_COOKIE);
+}
+
+export async function authorizeAgentProxy({
+  cookieHeader,
+  authApiUrl,
+  fetchImpl,
+}) {
+  const token = readSessionToken(cookieHeader);
   if (!token) {
     return { ok: false, status: 401, body: { error: "Sign in required." } };
   }
@@ -33,5 +41,5 @@ export async function authorizeAgentProxy({ cookieHeader, authApiUrl, fetchImpl 
   if (!response.ok) {
     return { ok: false, status: 401, body: { error: "Sign in required." } };
   }
-  return { ok: true };
+  return { ok: true, sessionToken: token };
 }

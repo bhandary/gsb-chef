@@ -12,6 +12,7 @@ from starlette.routing import Route
 import auth
 import feedback
 import google_oidc
+import user_keys
 
 
 def _bearer(request: Request) -> str:
@@ -33,28 +34,6 @@ async def _json_body(request: Request) -> dict | JSONResponse:
 
 def _error(exc: auth.AuthError) -> JSONResponse:
     return JSONResponse({"error": exc.message}, status_code=exc.status_code)
-
-
-async def signup(request: Request) -> JSONResponse:
-    body = await _json_body(request)
-    if isinstance(body, JSONResponse):
-        return body
-    try:
-        result = auth.signup(str(body.get("email") or ""), str(body.get("password") or ""))
-    except auth.AuthError as exc:
-        return _error(exc)
-    return JSONResponse(result, status_code=201)
-
-
-async def login(request: Request) -> JSONResponse:
-    body = await _json_body(request)
-    if isinstance(body, JSONResponse):
-        return body
-    try:
-        result = auth.login(str(body.get("email") or ""), str(body.get("password") or ""))
-    except auth.AuthError as exc:
-        return _error(exc)
-    return JSONResponse({"ok": True, **result})
 
 
 async def logout(request: Request) -> JSONResponse:
@@ -111,27 +90,66 @@ async def post_feedback(request: Request) -> JSONResponse:
     return JSONResponse({"ok": True, "logged": True})
 
 
-async def verify(request: Request) -> JSONResponse:
+def _require_user(request: Request) -> dict | JSONResponse:
+    try:
+        return auth.current_session_user(_bearer(request))
+    except auth.AuthError as exc:
+        return _error(exc)
+
+
+async def get_keys(request: Request) -> JSONResponse:
+    user = _require_user(request)
+    if isinstance(user, JSONResponse):
+        return user
+    try:
+        return JSONResponse(user_keys.public_status(user["id"]))
+    except auth.AuthError as exc:
+        return _error(exc)
+
+
+async def put_keys(request: Request) -> JSONResponse:
+    user = _require_user(request)
+    if isinstance(user, JSONResponse):
+        return user
     body = await _json_body(request)
     if isinstance(body, JSONResponse):
         return body
+    unknown = set(body) - {"openai", "tavily"}
+    if unknown:
+        return JSONResponse({"error": "Unknown key field."}, status_code=400)
     try:
-        result = auth.verify_email_token(str(body.get("token") or ""))
+        status = user_keys.update_keys(
+            user["id"],
+            openai=body["openai"] if "openai" in body else None,
+            tavily=body["tavily"] if "tavily" in body else None,
+        )
     except auth.AuthError as exc:
         return _error(exc)
-    return JSONResponse({"ok": True, **result})
+    return JSONResponse(status)
+
+
+async def get_key_material(request: Request) -> JSONResponse:
+    """Internal: decrypted keys for the agent service. Not proxied by the web UI."""
+    user = _require_user(request)
+    if isinstance(user, JSONResponse):
+        return user
+    try:
+        keys = user_keys.decrypted_keys(user["id"])
+    except auth.AuthError as exc:
+        return _error(exc)
+    return JSONResponse(keys)
 
 
 app = Starlette(
     routes=[
-        Route("/auth/signup", signup, methods=["POST"]),
-        Route("/auth/login", login, methods=["POST"]),
         Route("/auth/logout", logout, methods=["POST"]),
         Route("/auth/me", me, methods=["GET"]),
-        Route("/auth/verify", verify, methods=["POST"]),
         Route("/auth/google", google_status, methods=["GET"]),
         Route("/auth/google/start", google_start, methods=["GET"]),
         Route("/auth/google/callback", google_callback, methods=["POST"]),
+        Route("/auth/keys", get_keys, methods=["GET"]),
+        Route("/auth/keys", put_keys, methods=["PUT"]),
+        Route("/auth/keys/material", get_key_material, methods=["GET"]),
         Route("/feedback", post_feedback, methods=["POST"]),
     ]
 )
@@ -145,7 +163,16 @@ class _RedactAccessLog(logging.Filter):
             return True
         if any(
             marker in message
-            for marker in ("code=", "id_token", "client_secret", "access_token")
+            for marker in (
+                "code=",
+                "id_token",
+                "client_secret",
+                "access_token",
+                "sk-",
+                "tvly-",
+                "openai_api_key",
+                "tavily_api_key",
+            )
         ):
             record.msg = "redacted"
             record.args = ()
@@ -170,6 +197,10 @@ def main() -> None:
     import uvicorn
 
     _configure_logging()
+    try:
+        user_keys.require_encryption_key()
+    except user_keys.EncryptionKeyError as exc:
+        raise SystemExit(exc.message) from exc
     uvicorn.run(
         app,
         host=os.getenv("AUTH_HOST", "127.0.0.1"),
