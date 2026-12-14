@@ -7,6 +7,7 @@ import {
   oauthBrowserCookieOptions,
   sessionCookieOptions,
 } from "@/lib/auth-api";
+import { publicUrl } from "@/lib/public-url.mjs";
 
 export const dynamic = "force-dynamic";
 
@@ -25,17 +26,19 @@ function safeMessage(value: unknown): string {
 }
 
 function loginError(request: NextRequest, message: string) {
-  const dest = new URL("/login", request.url);
+  const base = publicUrl(request.url, request.headers);
+  const dest = new URL("/login", base);
   dest.searchParams.set("google_error", message);
   const response = NextResponse.redirect(dest);
   response.cookies.set(OAUTH_BROWSER_COOKIE, "", {
-    ...oauthBrowserCookieOptions(request),
+    ...oauthBrowserCookieOptions({ url: base.href }),
     maxAge: 0,
   });
   return response;
 }
 
 export async function GET(request: NextRequest) {
+  const base = publicUrl(request.url, request.headers);
   if (request.nextUrl.searchParams.get("error")) {
     return loginError(request, "Google sign-in was cancelled.");
   }
@@ -66,15 +69,15 @@ export async function GET(request: NextRequest) {
   if (!upstream.ok || typeof payload.token !== "string" || !payload.token) {
     return loginError(request, safeMessage(payload.error));
   }
-  const response = NextResponse.redirect(new URL("/", request.url));
+  const response = NextResponse.redirect(new URL("/", base));
   response.cookies.set(OAUTH_BROWSER_COOKIE, "", {
-    ...oauthBrowserCookieOptions(request),
+    ...oauthBrowserCookieOptions({ url: base.href }),
     maxAge: 0,
   });
   response.cookies.set(
     SESSION_COOKIE,
     payload.token,
-    sessionCookieOptions(request),
+    sessionCookieOptions({ url: base.href }),
   );
   return response;
 }
