@@ -19,7 +19,7 @@ A signed-in user marks a finished chef reply thumbs up or thumbs down. The click
 
 Preconditions:
 
-- `DOCTOR OK`, and a verified session in this browser context. `drive-signup.sh` on this launch creates that session.
+- `DOCTOR OK`, and a signed-in session in this browser context.
 - The assistant message is already in the thread. This feature does not require an OpenAI or Tavily key.
 - Do not seed with only `POST /threads/{thread_id}/state`. That checkpoint stores the messages, and its `metadata` has no `run_id`, because a state update alone does not attach one. The thumbs are not rendered.
 - Do not put `LANGSMITH_API_KEY` into the page, a screenshot, or a log.

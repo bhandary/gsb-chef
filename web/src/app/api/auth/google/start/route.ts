@@ -1,21 +1,15 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
-import { authApiUrl } from "@/lib/auth-api";
+import {
+  OAUTH_BROWSER_COOKIE,
+  authApiUrl,
+  oauthBrowserCookieOptions,
+} from "@/lib/auth-api";
+import { googleAuthorizeUrl } from "@/lib/google-authorize-url.mjs";
 
 export const dynamic = "force-dynamic";
 
-function httpUrl(value: unknown): string | null {
-  if (typeof value !== "string" || !value) return null;
-  try {
-    const url = new URL(value);
-    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
-    return url.toString();
-  } catch {
-    return null;
-  }
-}
-
-export async function GET() {
+export async function GET(request: NextRequest) {
   let response: Response;
   try {
     response = await fetch(`${authApiUrl()}/auth/google/start`, {
@@ -28,13 +22,23 @@ export async function GET() {
       { status: 503 },
     );
   }
-  const body = (await response.json().catch(() => ({}))) as { url?: unknown };
-  const url = httpUrl(body.url);
-  if (!response.ok || !url) {
+  const body = (await response.json().catch(() => ({}))) as {
+    url?: unknown;
+    browser?: unknown;
+  };
+  const url = googleAuthorizeUrl(body.url);
+  const binder = typeof body.browser === "string" ? body.browser.trim() : "";
+  if (!response.ok || !url || !binder) {
     return Response.json(
       { error: "Google sign-in is not configured." },
       { status: response.status || 404 },
     );
   }
-  return NextResponse.redirect(url);
+  const redirect = NextResponse.redirect(url);
+  redirect.cookies.set(
+    OAUTH_BROWSER_COOKIE,
+    binder,
+    oauthBrowserCookieOptions(request),
+  );
+  return redirect;
 }

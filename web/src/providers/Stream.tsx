@@ -20,15 +20,7 @@ import { useQueryState } from "nuqs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
-import { Switch } from "@/components/ui/switch";
 import { ArrowRight } from "lucide-react";
-import { PasswordInput } from "@/components/ui/password-input";
-import { getApiKey, setApiKey as storeApiKey } from "@/lib/api-key";
-import {
-  ProviderKeys,
-  readProviderKeys,
-  writeProviderKeys,
-} from "@/lib/provider-keys";
 import { resolveApiUrl } from "@/lib/resolve-api-url";
 import { useThreads } from "./Thread";
 import { toast } from "sonner";
@@ -72,27 +64,16 @@ function readStreamHistory(stream: { history?: unknown }): unknown[] {
   }
 }
 
-type ProviderKeyContextType = {
-  apiUrl: string;
-  keys: ProviderKeys;
-  setKeys: (keys: ProviderKeys) => void;
-};
-const ProviderKeyContext = createContext<ProviderKeyContextType | undefined>(
-  undefined,
-);
-
 async function sleep(ms = 4000) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function checkGraphStatus(
   apiUrl: string,
-  apiKey: string | null,
   authScheme?: string,
 ): Promise<boolean> {
   try {
     const headers = new Headers();
-    if (apiKey) headers.set("X-Api-Key", apiKey);
     if (authScheme) headers.set("X-Auth-Scheme", authScheme);
 
     const res = await fetch(`${apiUrl}/info`, {
@@ -108,37 +89,30 @@ async function checkGraphStatus(
 
 const StreamSession = ({
   children,
-  apiKey,
   apiUrl,
   assistantId,
   authScheme,
-  providerKeys,
 }: {
   children: ReactNode;
-  apiKey: string | null;
   apiUrl: string;
   assistantId: string;
   authScheme?: string;
-  providerKeys: ProviderKeys;
 }) => {
   const [threadId, setThreadId] = useQueryState("threadId");
   const { getThreads, setThreads } = useThreads();
   const defaultHeaders = useMemo(() => {
     const headers: Record<string, string> = {};
     if (authScheme) headers["X-Auth-Scheme"] = authScheme;
-    if (providerKeys.openai) headers["X-OpenAI-Api-Key"] = providerKeys.openai;
-    if (providerKeys.tavily) headers["X-Tavily-Api-Key"] = providerKeys.tavily;
     return headers;
-  }, [authScheme, providerKeys.openai, providerKeys.tavily]);
+  }, [authScheme]);
   const messagesRef = useRef<Message[]>([]);
   const idsBeforeRun = useRef<Set<string>>(new Set());
   const activeRunId = useRef<string | null>(null);
-  const [traceByMessageId, setTraceByMessageId] = useState<Record<string, string>>(
-    {},
-  );
+  const [traceByMessageId, setTraceByMessageId] = useState<
+    Record<string, string>
+  >({});
   const streamValue = useTypedStream({
     apiUrl,
-    apiKey: apiKey ?? undefined,
     assistantId,
     defaultHeaders,
     threadId: threadId ?? null,
@@ -146,7 +120,9 @@ const StreamSession = ({
     onCreated: (run) => {
       activeRunId.current = run.run_id;
       idsBeforeRun.current = new Set(
-        messagesRef.current.flatMap((message) => (message.id ? [message.id] : [])),
+        messagesRef.current.flatMap((message) =>
+          message.id ? [message.id] : [],
+        ),
       );
     },
     onCustomEvent: (event, options) => {
@@ -185,13 +161,12 @@ const StreamSession = ({
   }, [streamValue.messages]);
 
   useEffect(() => {
-    checkGraphStatus(apiUrl, apiKey, authScheme).then((ok) => {
+    checkGraphStatus(apiUrl, authScheme).then((ok) => {
       if (!ok) {
         toast.error("Failed to connect to the recipe server", {
           description: () => (
             <p>
-              Please ensure your graph is running at <code>{apiUrl}</code> and
-              your API key is correctly set (if connecting to a deployed graph).
+              Please ensure your graph is running at <code>{apiUrl}</code>.
             </p>
           ),
           duration: 10000,
@@ -199,7 +174,7 @@ const StreamSession = ({
         });
       }
     });
-  }, [apiKey, apiUrl, authScheme]);
+  }, [apiUrl, authScheme]);
 
   return (
     <TraceIdContext.Provider value={traceByMessageId}>
@@ -215,54 +190,29 @@ const StreamSession = ({
 // Default values for the form
 const DEFAULT_API_URL = "http://localhost:2024";
 const DEFAULT_ASSISTANT_ID = "agent";
-const AGENT_BUILDER_AUTH_SCHEME = "langsmith-api-key";
 
 export const StreamProvider: React.FC<{ children: ReactNode }> = ({
   children,
 }) => {
-  // Get environment variables
   const envApiUrl: string | undefined = process.env.NEXT_PUBLIC_API_URL;
   const envAssistantId: string | undefined =
     process.env.NEXT_PUBLIC_ASSISTANT_ID;
   const envAuthScheme: string | undefined = process.env.NEXT_PUBLIC_AUTH_SCHEME;
 
-  // Use URL params with env var fallbacks
   const [apiUrl, setApiUrl] = useQueryState("apiUrl", {
     defaultValue: envApiUrl || "",
   });
   const [assistantId, setAssistantId] = useQueryState("assistantId", {
     defaultValue: envAssistantId || "",
   });
-  const [authScheme, setAuthScheme] = useQueryState("authScheme", {
+  const [authScheme] = useQueryState("authScheme", {
     defaultValue: envAuthScheme || "",
   });
-  const [isAgentBuilder, setIsAgentBuilder] = useState(
-    () =>
-      (authScheme || envAuthScheme || "").toLowerCase() ===
-      AGENT_BUILDER_AUTH_SCHEME,
-  );
 
   const finalApiUrl = resolveApiUrl(apiUrl, envApiUrl);
   const finalAssistantId = assistantId || envAssistantId;
   const finalAuthScheme = authScheme || envAuthScheme || "";
 
-  const apiKey = useMemo(() => getApiKey(finalApiUrl) || "", [finalApiUrl]);
-  const [providerKeys, setProviderKeysState] = useState<ProviderKeys>({
-    openai: "",
-    tavily: "",
-  });
-
-  useEffect(() => {
-    setProviderKeysState(readProviderKeys(finalApiUrl || DEFAULT_API_URL));
-  }, [finalApiUrl]);
-
-  const setProviderKeys = (keys: ProviderKeys) => {
-    const targetUrl = finalApiUrl || DEFAULT_API_URL;
-    writeProviderKeys(targetUrl, keys);
-    setProviderKeysState(keys);
-  };
-
-  // Show the form if we: don't have an API URL, or don't have an assistant ID
   if (!finalApiUrl || !finalAssistantId) {
     return (
       <div className="flex min-h-screen w-full items-center justify-center p-4">
@@ -284,19 +234,8 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
 
               const form = e.target as HTMLFormElement;
               const formData = new FormData(form);
-              const apiUrl = formData.get("apiUrl") as string;
-              const assistantId = formData.get("assistantId") as string;
-              const apiKey = formData.get("apiKey") as string;
-              const openai = String(formData.get("openai") || "");
-              const tavily = String(formData.get("tavily") || "");
-
-              setApiUrl(apiUrl);
-              storeApiKey(apiUrl, apiKey);
-              writeProviderKeys(apiUrl, { openai, tavily });
-              setProviderKeysState({ openai, tavily });
-              setAssistantId(assistantId);
-              setAuthScheme(isAgentBuilder ? AGENT_BUILDER_AUTH_SCHEME : "");
-
+              setApiUrl(formData.get("apiUrl") as string);
+              setAssistantId(formData.get("assistantId") as string);
               form.reset();
             }}
             className="bg-muted/50 flex flex-col gap-6 p-6"
@@ -336,72 +275,6 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
               />
             </div>
 
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="apiKey">Server API key</Label>
-              <p className="text-muted-foreground text-sm">
-                This is <strong>NOT</strong> required if using a local server.
-                This value is stored in your browser's local storage and is
-                only used to authenticate requests sent to your server.
-              </p>
-              <PasswordInput
-                id="apiKey"
-                name="apiKey"
-                defaultValue={apiKey ?? ""}
-                className="bg-card"
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="openai">OpenAI API key</Label>
-              <p className="text-muted-foreground text-sm">
-                Optional here. Saved in this browser&apos;s localStorage and
-                sent with each chat request. Leave blank to use OPENAI_API_KEY
-                on the agent server.
-              </p>
-              <PasswordInput
-                id="openai"
-                name="openai"
-                defaultValue={providerKeys.openai}
-                className="bg-card"
-                placeholder="sk-..."
-                autoComplete="off"
-              />
-            </div>
-
-            <div className="flex flex-col gap-2">
-              <Label htmlFor="tavily">Tavily API key</Label>
-              <p className="text-muted-foreground text-sm">
-                Optional here. Same browser storage as the OpenAI key. Leave
-                blank to use TAVILY_API_KEY on the agent server.
-              </p>
-              <PasswordInput
-                id="tavily"
-                name="tavily"
-                defaultValue={providerKeys.tavily}
-                className="bg-card"
-                placeholder="tvly-..."
-                autoComplete="off"
-              />
-            </div>
-
-            <div className="flex flex-col gap-3">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex flex-col gap-1">
-                  <Label htmlFor="agentBuilderEnabled">
-                    Use a server API key
-                  </Label>
-                  <p className="text-muted-foreground text-sm">
-                    Turn this on when the server expects an API key.
-                  </p>
-                </div>
-                <Switch
-                  id="agentBuilderEnabled"
-                  checked={isAgentBuilder}
-                  onCheckedChange={setIsAgentBuilder}
-                />
-              </div>
-            </div>
-
             <div className="mt-2 flex justify-end">
               <Button
                 type="submit"
@@ -418,39 +291,20 @@ export const StreamProvider: React.FC<{ children: ReactNode }> = ({
   }
 
   return (
-    <ProviderKeyContext.Provider
-      value={{
-        apiUrl: finalApiUrl,
-        keys: providerKeys,
-        setKeys: setProviderKeys,
-      }}
+    <StreamSession
+      apiUrl={finalApiUrl}
+      assistantId={finalAssistantId}
+      authScheme={finalAuthScheme || undefined}
     >
-      <StreamSession
-        apiKey={apiKey}
-        apiUrl={finalApiUrl}
-        assistantId={finalAssistantId}
-        authScheme={finalAuthScheme || undefined}
-        providerKeys={providerKeys}
-      >
-        {children}
-      </StreamSession>
-    </ProviderKeyContext.Provider>
+      {children}
+    </StreamSession>
   );
 };
 
-// Create a custom hook to use the context
 export const useStreamContext = (): StreamContextType => {
   const context = useContext(StreamContext);
   if (context === undefined) {
     throw new Error("useStreamContext must be used within a StreamProvider");
-  }
-  return context;
-};
-
-export const useProviderKeys = (): ProviderKeyContextType => {
-  const context = useContext(ProviderKeyContext);
-  if (context === undefined) {
-    throw new Error("useProviderKeys must be used within a StreamProvider");
   }
   return context;
 };

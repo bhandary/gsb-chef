@@ -3,17 +3,24 @@
 Authlib runs the authorization-code flow with PKCE, then checks the ID token
 against the provider discovery document. State, nonce, and the PKCE verifier
 stay in SQLite so the browser can return to the web origin while the auth
-server exchanges the code. Tokens and the client secret are never logged.
+server exchanges the code. A separate random binder is hashed and stored with
+the state; the web origin sets that binder as an HttpOnly cookie and posts it
+back on callback so a second client cannot finish the first client's login.
 
-GOOGLE_DISCOVERY_URL overrides the discovery document for tests. Leave it
+Tokens and the client secret are never logged.
+
+GOOGLE_DISCOVERY_URL is honored only when GSB_TEST_MODE is set. Leave both
 unset so production uses Google's document.
 """
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
+import secrets
 import time
+import urllib.parse
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
@@ -37,28 +44,53 @@ _SECRET_MARKERS = (
     "access_token",
     "refresh_token",
 )
-_LOGGER_HANDLE = logging.Logger.handle
-_HANDLE_INSTALLED = False
 
 
-def _drop_secret_records(self, record):
-    try:
-        if record.name.startswith(("authlib", "httpx", "httpcore")):
+class _DropSecretLogs(logging.Filter):
+    def filter(self, record: logging.LogRecord) -> bool:
+        try:
+            if not record.name.startswith(
+                ("authlib", "httpx", "httpcore", "python_multipart")
+            ):
+                return True
             message = record.getMessage().lower()
-            if any(marker in message for marker in _SECRET_MARKERS):
-                return
-    except Exception:
-        pass
-    return _LOGGER_HANDLE(self, record)
+        except Exception:
+            return True
+        return not any(marker in message for marker in _SECRET_MARKERS)
+
+
+_ORIG_LOGGER = logging.getLoggerClass()
+
+
+class _FilteredLogger(_ORIG_LOGGER):
+    """Attach the secret Filter to Authlib/httpx loggers, including children."""
+
+    def __init__(self, name, level=logging.NOTSET):
+        super().__init__(name, level)
+        if name.startswith(("authlib", "httpx", "httpcore", "python_multipart")):
+            self.addFilter(_DropSecretLogs())
 
 
 def _silence_token_logs() -> None:
-    global _HANDLE_INSTALLED
+    if logging.getLoggerClass() is not _FilteredLogger:
+        logging.setLoggerClass(_FilteredLogger)
+    filt = _DropSecretLogs()
     for name in ("authlib", "httpx", "httpcore", "python_multipart"):
-        logging.getLogger(name).setLevel(logging.INFO)
-    if not _HANDLE_INSTALLED:
-        logging.Logger.handle = _drop_secret_records
-        _HANDLE_INSTALLED = True
+        log = logging.getLogger(name)
+        log.setLevel(logging.INFO)
+        if not any(isinstance(item, _DropSecretLogs) for item in log.filters):
+            log.addFilter(filt)
+        for handler in log.handlers:
+            if not any(isinstance(item, _DropSecretLogs) for item in handler.filters):
+                handler.addFilter(filt)
+    manager = logging.Logger.manager
+    for name, log in list(manager.loggerDict.items()):
+        if not isinstance(log, logging.Logger):
+            continue
+        if not name.startswith(("authlib", "httpx", "httpcore", "python_multipart")):
+            continue
+        if not any(isinstance(item, _DropSecretLogs) for item in log.filters):
+            log.addFilter(filt)
 
 
 _silence_token_logs()
@@ -128,6 +160,59 @@ def _ensure_cache(conn) -> None:
         )
         """
     )
+    conn.execute(
+        """
+        CREATE TABLE IF NOT EXISTS oauth_browser (
+            state TEXT PRIMARY KEY,
+            binder_hash TEXT NOT NULL,
+            expires_at REAL NOT NULL
+        )
+        """
+    )
+
+
+def bind_oauth_browser(state: str, binder: str) -> None:
+    conn = auth.connect()
+    try:
+        _ensure_cache(conn)
+        conn.execute(
+            """
+            INSERT INTO oauth_browser (state, binder_hash, expires_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(state) DO UPDATE SET
+                binder_hash = excluded.binder_hash,
+                expires_at = excluded.expires_at
+            """,
+            (state, auth.hash_token(binder), time.time() + _STATE_TTL_SECONDS),
+        )
+        conn.execute(
+            "DELETE FROM oauth_browser WHERE expires_at <= ?",
+            (time.time(),),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def check_oauth_browser(state: str, binder: str) -> bool:
+    if not state or not binder:
+        return False
+    conn = auth.connect()
+    try:
+        _ensure_cache(conn)
+        row = conn.execute(
+            "SELECT binder_hash, expires_at FROM oauth_browser WHERE state = ?",
+            (state,),
+        ).fetchone()
+        if row is None or row["expires_at"] <= time.time():
+            return False
+        matched = hmac.compare_digest(row["binder_hash"], auth.hash_token(binder))
+        if matched:
+            conn.execute("DELETE FROM oauth_browser WHERE state = ?", (state,))
+            conn.commit()
+        return matched
+    finally:
+        conn.close()
 
 
 def google_client_id() -> str:
@@ -139,16 +224,22 @@ def google_client_secret() -> str:
 
 
 def google_enabled() -> bool:
-    return bool(google_client_id())
+    return bool(google_client_id() and google_client_secret())
 
 
 def redirect_uri() -> str:
     return f"{auth._app_base_url()}/api/auth/google/callback"
 
 
+def test_mode() -> bool:
+    return os.getenv("GSB_TEST_MODE", "").strip().lower() in {"1", "true", "yes"}
+
+
 def discovery_url() -> str:
     configured = os.getenv("GOOGLE_DISCOVERY_URL", "").strip()
-    return configured or GOOGLE_DISCOVERY_URL
+    if configured and test_mode():
+        return configured
+    return GOOGLE_DISCOVERY_URL
 
 
 def _client():
@@ -176,6 +267,11 @@ def _configured_response() -> JSONResponse | None:
     )
 
 
+def _oauth_state(location: str) -> str:
+    query = urllib.parse.parse_qs(urllib.parse.urlparse(location).query)
+    return (query.get("state") or [""])[0]
+
+
 async def start(request: Request) -> Response:
     missing = _configured_response()
     if missing is not None:
@@ -186,8 +282,13 @@ async def start(request: Request) -> Response:
         logger.info("Google sign-in could not start: %s", type(exc).__name__)
         return JSONResponse({"error": "Google sign-in failed."}, status_code=400)
     location = redirect.headers.get("location", "")
+    state = _oauth_state(location)
+    if not state:
+        return JSONResponse({"error": "Google sign-in failed."}, status_code=400)
+    binder = secrets.token_urlsafe(32)
+    bind_oauth_browser(state, binder)
     if "application/json" in request.headers.get("accept", ""):
-        return JSONResponse({"url": location})
+        return JSONResponse({"url": location, "browser": binder})
     return redirect
 
 
@@ -208,6 +309,15 @@ async def finish(request: Request) -> JSONResponse:
     missing = _configured_response()
     if missing is not None:
         return missing
+    form = await request.form()
+    state = str(form.get("state") or "")
+    binder = str(form.get("browser") or "")
+    if not check_oauth_browser(state, binder):
+        logger.info("Google sign-in rejected: browser binding")
+        return JSONResponse(
+            {"error": "Google sign-in could not be verified. Start again."},
+            status_code=400,
+        )
     client_id = google_client_id()
     try:
         token = await _client().authorize_access_token(

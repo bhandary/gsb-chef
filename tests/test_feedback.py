@@ -50,22 +50,7 @@ def database(tmp_path, monkeypatch):
 
 def _session(caplog) -> str:
     caplog.set_level(logging.INFO, logger="gsb.auth")
-    client = TestClient(app)
-    created = client.post(
-        "/auth/signup",
-        json={"email": "cook@example.com", "password": "pantry-secret-1"},
-    )
-    assert created.status_code == 201
-    token = ""
-    for record in caplog.records:
-        message = record.getMessage()
-        marker = "#token="
-        if marker in message:
-            token = message.split(marker, 1)[1].strip()
-    assert token
-    verified = client.post("/auth/verify", json={"token": token})
-    assert verified.status_code == 200
-    return verified.json()["token"]
+    return auth.login_with_google("cook@example.com", "google-sub-feedback")["token"]
 
 
 def test_liked_scores_one(database):

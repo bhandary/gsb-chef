@@ -1,4 +1,26 @@
 const SESSION_COOKIE = "gsb_session";
+const FORWARDED_HEADERS = [
+  "content-type",
+  "accept",
+  "content-length",
+  "last-event-id",
+  "x-auth-scheme",
+  "prefer",
+];
+
+export function headersForLangGraph(requestHeaders, sessionToken) {
+  const out = {};
+  const get =
+    requestHeaders && typeof requestHeaders.get === "function"
+      ? (name) => requestHeaders.get(name)
+      : (name) => (requestHeaders ? requestHeaders[name] : null);
+  for (const name of FORWARDED_HEADERS) {
+    const value = get(name);
+    if (value) out[name] = value;
+  }
+  out["x-gsb-session"] = sessionToken;
+  return out;
+}
 
 function readCookie(header, name) {
   if (!header) return "";
@@ -17,8 +39,16 @@ function readCookie(header, name) {
   return "";
 }
 
-export async function authorizeAgentProxy({ cookieHeader, authApiUrl, fetchImpl }) {
-  const token = readCookie(cookieHeader, SESSION_COOKIE);
+export function readSessionToken(cookieHeader) {
+  return readCookie(cookieHeader, SESSION_COOKIE);
+}
+
+export async function authorizeAgentProxy({
+  cookieHeader,
+  authApiUrl,
+  fetchImpl,
+}) {
+  const token = readSessionToken(cookieHeader);
   if (!token) {
     return { ok: false, status: 401, body: { error: "Sign in required." } };
   }
@@ -33,5 +63,5 @@ export async function authorizeAgentProxy({ cookieHeader, authApiUrl, fetchImpl 
   if (!response.ok) {
     return { ok: false, status: 401, body: { error: "Sign in required." } };
   }
-  return { ok: true };
+  return { ok: true, sessionToken: token };
 }

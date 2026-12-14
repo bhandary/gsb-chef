@@ -1,42 +1,21 @@
-const OPENAI_STORAGE_KEY = "gsb:chat:openaiApiKey";
-const TAVILY_STORAGE_KEY = "gsb:chat:tavilyApiKey";
-const HOST_STORAGE_KEY = "gsb:chat:providerKeyHost";
-
-export type ProviderKeys = {
-  openai: string;
-  tavily: string;
+export type KeyMask = {
+  set: boolean;
+  last4?: string;
 };
 
-function originOf(apiUrl: string): string | null {
-  try {
-    return new URL(apiUrl).origin;
-  } catch {
-    return null;
-  }
+export type KeyStatus = {
+  openai: KeyMask;
+  tavily: KeyMask;
+};
+
+export function keysAreReady(status: KeyStatus | null): boolean {
+  return Boolean(status?.openai.set && status?.tavily.set);
 }
 
-export function readProviderKeys(apiUrl: string): ProviderKeys {
-  const empty = { openai: "", tavily: "" };
-  try {
-    if (typeof window === "undefined") return empty;
-    const storedHost = window.localStorage.getItem(HOST_STORAGE_KEY);
-    const currentHost = originOf(apiUrl);
-    if (!storedHost || !currentHost || storedHost !== currentHost) {
-      return empty;
-    }
-    return {
-      openai: window.localStorage.getItem(OPENAI_STORAGE_KEY) ?? "",
-      tavily: window.localStorage.getItem(TAVILY_STORAGE_KEY) ?? "",
-    };
-  } catch {
-    return empty;
-  }
-}
-
-export function writeProviderKeys(apiUrl: string, keys: ProviderKeys): void {
-  const host = originOf(apiUrl);
-  if (typeof window === "undefined" || !host) return;
-  window.localStorage.setItem(HOST_STORAGE_KEY, host);
-  window.localStorage.setItem(OPENAI_STORAGE_KEY, keys.openai);
-  window.localStorage.setItem(TAVILY_STORAGE_KEY, keys.tavily);
+export function missingKeyNames(status: KeyStatus | null): string[] {
+  if (!status) return ["OpenAI", "Tavily"];
+  const missing: string[] = [];
+  if (!status.openai.set) missing.push("OpenAI");
+  if (!status.tavily.set) missing.push("Tavily");
+  return missing;
 }

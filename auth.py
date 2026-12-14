@@ -1,23 +1,11 @@
 import hashlib
-import logging
 import os
 import secrets
-import smtplib
 import sqlite3
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from pathlib import Path
 
-from argon2 import PasswordHasher
-from argon2.exceptions import VerificationError
-from argon2.low_level import Type
-
-logger = logging.getLogger("gsb.auth")
-
-_HASHER = PasswordHasher(type=Type.ID)
-_DUMMY_PASSWORD_HASH: str | None = None
 _SESSION_TTL = timedelta(days=14)
-_DEFAULT_VERIFICATION_TTL = timedelta(hours=24)
 
 
 class AuthError(Exception):
@@ -26,17 +14,6 @@ class AuthError(Exception):
         self.code = code
         self.message = message
         self.status_code = status_code
-
-
-def hash_password(password: str) -> str:
-    return _HASHER.hash(password)
-
-
-def verify_password(password_hash: str, password: str) -> bool:
-    try:
-        return _HASHER.verify(password_hash, password)
-    except VerificationError:
-        return False
 
 
 def hash_token(token: str) -> str:
@@ -69,21 +46,21 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
             google_sub TEXT
         );
 
-        CREATE TABLE IF NOT EXISTS email_verification_tokens (
-            id INTEGER PRIMARY KEY,
-            user_id INTEGER NOT NULL REFERENCES users(id),
-            token_hash TEXT NOT NULL UNIQUE,
-            expires_at TEXT NOT NULL,
-            used_at TEXT,
-            created_at TEXT NOT NULL
-        );
-
         CREATE TABLE IF NOT EXISTS sessions (
             id INTEGER PRIMARY KEY,
             user_id INTEGER NOT NULL REFERENCES users(id),
             token_hash TEXT NOT NULL UNIQUE,
             expires_at TEXT NOT NULL,
             created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS user_api_keys (
+            user_id INTEGER PRIMARY KEY REFERENCES users(id),
+            openai_ciphertext TEXT,
+            tavily_ciphertext TEXT,
+            openai_last4 TEXT,
+            tavily_last4 TEXT,
+            updated_at TEXT NOT NULL
         );
         """
     )
@@ -111,11 +88,8 @@ def _iso(value: datetime) -> str:
     return value.isoformat()
 
 
-def verification_ttl() -> timedelta:
-    raw = os.getenv("GSB_VERIFICATION_TTL_SECONDS")
-    if raw is None or raw.strip() == "":
-        return _DEFAULT_VERIFICATION_TTL
-    return timedelta(seconds=int(raw))
+def _app_base_url() -> str:
+    return os.getenv("APP_BASE_URL", "http://localhost:3000").rstrip("/")
 
 
 def normalize_email(email: str) -> str:
@@ -126,167 +100,6 @@ def normalize_email(email: str) -> str:
     if not local or "." not in domain:
         raise AuthError("invalid_email", "Enter a valid email address.")
     return cleaned
-
-
-def _check_password_length(password: str) -> None:
-    if len(password) < 8 or len(password) > 200:
-        raise AuthError("invalid_password", "Password must be 8 to 200 characters.")
-
-
-def _dummy_hash() -> str:
-    global _DUMMY_PASSWORD_HASH
-    if _DUMMY_PASSWORD_HASH is None:
-        _DUMMY_PASSWORD_HASH = hash_password("not-a-user-password")
-    return _DUMMY_PASSWORD_HASH
-
-
-def issue_verification_token(
-    conn: sqlite3.Connection,
-    user_id: int,
-    *,
-    now: datetime | None = None,
-    ttl: timedelta | None = None,
-) -> str:
-    current = _now(now)
-    expires_at = current + (ttl if ttl is not None else verification_ttl())
-    token = secrets.token_urlsafe(32)
-    conn.execute(
-        "DELETE FROM email_verification_tokens WHERE user_id = ? AND used_at IS NULL",
-        (user_id,),
-    )
-    conn.execute(
-        """
-        INSERT INTO email_verification_tokens
-            (user_id, token_hash, expires_at, used_at, created_at)
-        VALUES (?, ?, ?, NULL, ?)
-        """,
-        (user_id, hash_token(token), _iso(expires_at), _iso(current)),
-    )
-    conn.commit()
-    return token
-
-
-def _app_base_url() -> str:
-    return os.getenv("APP_BASE_URL", "http://localhost:3000").rstrip("/")
-
-
-def verification_link(token: str) -> str:
-    return f"{_app_base_url()}/verify#token={token}"
-
-
-def send_verification_email(to: str, link: str) -> str:
-    host = os.getenv("SMTP_HOST", "").strip()
-    if not host:
-        logger.info("Verification link for %s: %s", to, link)
-        return "log"
-
-    message = EmailMessage()
-    message["Subject"] = "Verify your GSB Chef email"
-    message["From"] = os.getenv("SMTP_FROM", "gsb-chef@localhost")
-    message["To"] = to
-    message.set_content(
-        "Verify your email by opening this link:\n\n"
-        f"{link}\n\n"
-        "The link can only be used once."
-    )
-    port = int(os.getenv("SMTP_PORT", "587"))
-    username = os.getenv("SMTP_USERNAME", "")
-    password = os.getenv("SMTP_PASSWORD", "")
-    with smtplib.SMTP(host, port, timeout=30) as smtp:
-        if os.getenv("SMTP_TLS", "true").lower() != "false":
-            smtp.starttls()
-        if username:
-            smtp.login(username, password)
-        smtp.send_message(message)
-    return "smtp"
-
-
-def _deliver_verification(conn: sqlite3.Connection, user_id: int, email: str) -> str:
-    token = issue_verification_token(conn, user_id)
-    return send_verification_email(email, verification_link(token))
-
-
-def signup(email: str, password: str) -> dict[str, str | bool]:
-    cleaned = normalize_email(email)
-    _check_password_length(password)
-    conn = connect()
-    try:
-        existing = conn.execute(
-            "SELECT id, password_hash, email_verified_at FROM users WHERE email = ?",
-            (cleaned,),
-        ).fetchone()
-        if existing is not None:
-            if existing["email_verified_at"]:
-                raise AuthError(
-                    "exists",
-                    "An account with that email already exists.",
-                    409,
-                )
-            if not verify_password(existing["password_hash"], password):
-                raise AuthError("invalid", "Invalid email or password.", 401)
-            delivery = _deliver_verification(conn, existing["id"], cleaned)
-            return {"ok": True, "delivery": delivery}
-
-        now = _iso(_now())
-        cursor = conn.execute(
-            """
-            INSERT INTO users (email, password_hash, email_verified_at, created_at)
-            VALUES (?, ?, NULL, ?)
-            """,
-            (cleaned, hash_password(password), now),
-        )
-        conn.commit()
-        delivery = _deliver_verification(conn, int(cursor.lastrowid), cleaned)
-        return {"ok": True, "delivery": delivery}
-    finally:
-        conn.close()
-
-
-def verify_email_token(token: str, *, now: datetime | None = None) -> dict:
-    current = _now(now)
-    token_hash = hash_token(token)
-    conn = connect()
-    try:
-        row = conn.execute(
-            """
-            SELECT id, user_id, expires_at, used_at
-            FROM email_verification_tokens
-            WHERE token_hash = ?
-            """,
-            (token_hash,),
-        ).fetchone()
-        if row is None:
-            raise AuthError("invalid", "This verification link is invalid.")
-        if row["used_at"] is not None:
-            raise AuthError("used", "This verification link has already been used.")
-        expires_at = datetime.fromisoformat(row["expires_at"])
-        if expires_at <= current:
-            raise AuthError("expired", "This verification link has expired.")
-
-        updated = conn.execute(
-            """
-            UPDATE email_verification_tokens
-            SET used_at = ?
-            WHERE id = ? AND used_at IS NULL AND expires_at > ?
-            """,
-            (_iso(current), row["id"], _iso(current)),
-        )
-        if updated.rowcount != 1:
-            conn.rollback()
-            raise AuthError("used", "This verification link has already been used.")
-        conn.execute(
-            "UPDATE users SET email_verified_at = ? WHERE id = ?",
-            (_iso(current), row["user_id"]),
-        )
-        conn.commit()
-        user = conn.execute(
-            "SELECT id, email FROM users WHERE id = ?",
-            (row["user_id"],),
-        ).fetchone()
-        session_token = _create_session(conn, user["id"], now=current)
-        return {"email": user["email"], "token": session_token}
-    finally:
-        conn.close()
 
 
 def _create_session(
@@ -318,34 +131,85 @@ def _password_column_not_null(conn: sqlite3.Connection) -> bool:
 
 
 def login_with_google(email: str, google_sub: str) -> dict[str, str]:
-    """Create or link a user from a verified Google identity and start a session."""
+    """Create or match a user from a verified Google identity and start a session.
+
+    Returning users are matched by Google subject (`sub`) first, then by the
+    verified email address. A first login creates the account.
+    """
     cleaned = normalize_email(email)
     subject = google_sub.strip()
     if not subject or len(subject) > 255:
         raise AuthError("invalid", "Google did not return an account id.", 403)
     conn = connect()
     try:
-        user = conn.execute(
-            "SELECT id, email, google_sub FROM users WHERE email = ?",
-            (cleaned,),
-        ).fetchone()
-        taken = conn.execute(
-            "SELECT id FROM users WHERE google_sub = ?",
+        by_sub = conn.execute(
+            "SELECT id, email, google_sub FROM users WHERE google_sub = ?",
             (subject,),
         ).fetchone()
-        if taken is not None and (user is None or taken["id"] != user["id"]):
-            raise AuthError(
-                "conflict",
-                "This Google account is already linked to another email.",
-                409,
-            )
+        by_email = conn.execute(
+            "SELECT id, email, google_sub, email_verified_at FROM users WHERE email = ?",
+            (cleaned,),
+        ).fetchone()
         now = _iso(_now())
-        if user is None:
-            password_hash = (
-                hash_password(secrets.token_urlsafe(32))
-                if _password_column_not_null(conn)
-                else None
+
+        if by_sub is not None:
+            if by_email is not None and by_email["id"] != by_sub["id"]:
+                raise AuthError(
+                    "conflict",
+                    "This email is linked to a different Google account.",
+                    409,
+                )
+            if by_sub["email"] != cleaned:
+                try:
+                    conn.execute(
+                        """
+                        UPDATE users
+                        SET email = ?, email_verified_at = COALESCE(email_verified_at, ?)
+                        WHERE id = ?
+                        """,
+                        (cleaned, now, by_sub["id"]),
+                    )
+                except sqlite3.IntegrityError as exc:
+                    raise AuthError(
+                        "conflict",
+                        "This email is linked to a different Google account.",
+                        409,
+                    ) from exc
+            else:
+                conn.execute(
+                    """
+                    UPDATE users
+                    SET email_verified_at = COALESCE(email_verified_at, ?)
+                    WHERE id = ?
+                    """,
+                    (now, by_sub["id"]),
+                )
+            user_id = int(by_sub["id"])
+        elif by_email is not None:
+            linked = by_email["google_sub"]
+            if linked and linked != subject:
+                raise AuthError(
+                    "conflict",
+                    "This email is linked to a different Google account.",
+                    409,
+                )
+            if not by_email["email_verified_at"]:
+                raise AuthError(
+                    "conflict",
+                    "This email is already registered.",
+                    409,
+                )
+            conn.execute(
+                """
+                UPDATE users
+                SET google_sub = ?, email_verified_at = COALESCE(email_verified_at, ?)
+                WHERE id = ?
+                """,
+                (subject, now, by_email["id"]),
             )
+            user_id = int(by_email["id"])
+        else:
+            password_hash = "" if _password_column_not_null(conn) else None
             try:
                 cursor = conn.execute(
                     """
@@ -362,56 +226,9 @@ def login_with_google(email: str, google_sub: str) -> dict[str, str]:
                     409,
                 ) from exc
             user_id = int(cursor.lastrowid)
-        else:
-            linked = user["google_sub"]
-            if linked and linked != subject:
-                raise AuthError(
-                    "conflict",
-                    "This email is linked to a different Google account.",
-                    409,
-                )
-            conn.execute(
-                """
-                UPDATE users
-                SET google_sub = ?, email_verified_at = COALESCE(email_verified_at, ?)
-                WHERE id = ?
-                """,
-                (subject, now, user["id"]),
-            )
-            user_id = int(user["id"])
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
         token = _create_session(conn, user_id)
         return {"email": cleaned, "token": token}
-    finally:
-        conn.close()
-
-
-def login(email: str, password: str) -> dict[str, str]:
-    cleaned = normalize_email(email)
-    conn = connect()
-    try:
-        user = conn.execute(
-            "SELECT id, email, password_hash, email_verified_at FROM users WHERE email = ?",
-            (cleaned,),
-        ).fetchone()
-        password_hash = (
-            user["password_hash"]
-            if user is not None and user["password_hash"]
-            else _dummy_hash()
-        )
-        if (
-            not verify_password(password_hash, password)
-            or user is None
-            or not user["password_hash"]
-        ):
-            raise AuthError("invalid", "Invalid email or password.", 401)
-        if not user["email_verified_at"]:
-            raise AuthError(
-                "unverified",
-                "Verify your email before signing in.",
-                403,
-            )
-        token = _create_session(conn, user["id"])
-        return {"email": user["email"], "token": token}
     finally:
         conn.close()
 
@@ -427,7 +244,7 @@ def logout(token: str) -> None:
         conn.close()
 
 
-def current_user(token: str, *, now: datetime | None = None) -> dict[str, str]:
+def current_session_user(token: str, *, now: datetime | None = None) -> dict:
     if not token:
         raise AuthError("unauthorized", "Sign in required.", 401)
     current = _now(now)
@@ -435,7 +252,7 @@ def current_user(token: str, *, now: datetime | None = None) -> dict[str, str]:
     try:
         row = conn.execute(
             """
-            SELECT sessions.expires_at, users.email, users.email_verified_at
+            SELECT sessions.expires_at, users.id, users.email, users.email_verified_at
             FROM sessions
             JOIN users ON users.id = sessions.user_id
             WHERE sessions.token_hash = ?
@@ -446,6 +263,11 @@ def current_user(token: str, *, now: datetime | None = None) -> dict[str, str]:
             raise AuthError("unauthorized", "Sign in required.", 401)
         if datetime.fromisoformat(row["expires_at"]) <= current:
             raise AuthError("unauthorized", "Sign in required.", 401)
-        return {"email": row["email"]}
+        return {"id": int(row["id"]), "email": row["email"]}
     finally:
         conn.close()
+
+
+def current_user(token: str, *, now: datetime | None = None) -> dict[str, str]:
+    user = current_session_user(token, now=now)
+    return {"email": user["email"]}

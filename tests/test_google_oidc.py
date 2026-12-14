@@ -146,11 +146,16 @@ def _user_count():
 
 
 def _start(client):
-    response = client.get("/auth/google/start", follow_redirects=False)
-    assert response.status_code == 302, response.text
-    parsed = urllib.parse.urlparse(response.headers["location"])
+    response = client.get(
+        "/auth/google/start",
+        headers={"accept": "application/json"},
+        follow_redirects=False,
+    )
+    assert response.status_code == 200, response.text
+    body = response.json()
+    parsed = urllib.parse.urlparse(body["url"])
     query = urllib.parse.parse_qs(parsed.query)
-    return parsed, query
+    return parsed, query, body["browser"]
 
 
 def _claims(nonce, **overrides):
@@ -169,7 +174,7 @@ def _claims(nonce, **overrides):
     return body
 
 
-def _callback(client, google, query, **overrides):
+def _callback(client, google, query, browser, **overrides):
     nonce = overrides.pop("nonce", query["nonce"][0])
     google.config["claims"] = _claims(nonce, **overrides)
     google.config["code_challenge"] = query["code_challenge"][0]
@@ -177,7 +182,11 @@ def _callback(client, google, query, **overrides):
     google.config["last_id_token"] = ""
     return client.post(
         "/auth/google/callback",
-        data={"code": "auth-code", "state": query["state"][0]},
+        data={
+            "code": "auth-code",
+            "state": query["state"][0],
+            "browser": browser,
+        },
     )
 
 
@@ -194,7 +203,7 @@ def _assert_authorize_url(parsed, query):
     assert query["nonce"][0]
     assert query["state"][0] != query["nonce"][0]
     scope = query["scope"][0]
-    assert "openid" in scope and "email" in scope
+    assert "openid" in scope and "email" in scope and "profile" in scope
 
 
 def test_google_button_is_hidden_without_a_client_id(database, client, monkeypatch):
@@ -210,7 +219,7 @@ def test_google_button_is_hidden_without_a_client_id(database, client, monkeypat
 def test_google_callback_signs_in_and_checks_pkce(google, client, caplog):
     caplog.set_level(logging.DEBUG)
     logging.getLogger("authlib").setLevel(logging.DEBUG)
-    parsed, query = _start(client)
+    parsed, query, browser = _start(client)
     _assert_authorize_url(parsed, query)
     described = client.get(
         "/auth/google/start",
@@ -221,8 +230,10 @@ def test_google_callback_signs_in_and_checks_pkce(google, client, caplog):
     described_url = urllib.parse.urlparse(described.json()["url"])
     described_query = urllib.parse.parse_qs(described_url.query)
     _assert_authorize_url(described_url, described_query)
+    assert described.json()["browser"]
+    assert described.json()["browser"] != browser
 
-    response = _callback(client, google, query)
+    response = _callback(client, google, query, browser)
     assert response.status_code == 200, response.text
     assert google.config["token_requests"] == 1
     assert google.config["verifier_matched"] is True
@@ -246,8 +257,6 @@ def test_google_callback_signs_in_and_checks_pkce(google, client, caplog):
     assert row["email_verified_at"]
     assert row["password_hash"] is None
     assert used == 0
-    with pytest.raises(auth.AuthError):
-        auth.login("cook@example.com", "pantry-secret-1")
     blob = database_bytes()
     assert CLIENT_SECRET.encode() not in blob
     assert google.config["last_id_token"].encode() not in blob
@@ -283,43 +292,81 @@ def _assert_token_was_checked(google, response):
     assert _user_count() == 0
 
 
+def test_google_callback_rejects_a_second_client_without_the_browser_cookie(
+    google, client
+):
+    _parsed, query, browser = _start(client)
+    attacker = TestClient(app)
+    google.config["claims"] = _claims(query["nonce"][0])
+    google.config["code_challenge"] = query["code_challenge"][0]
+    stolen = attacker.post(
+        "/auth/google/callback",
+        data={"code": "auth-code", "state": query["state"][0]},
+    )
+    assert stolen.status_code == 400
+    assert stolen.json()["error"] == "Google sign-in could not be verified. Start again."
+    assert google.config["token_requests"] == 0
+    assert _user_count() == 0
+    wrong = attacker.post(
+        "/auth/google/callback",
+        data={
+            "code": "auth-code",
+            "state": query["state"][0],
+            "browser": "not-the-binder",
+        },
+    )
+    assert wrong.status_code == 400
+    assert google.config["token_requests"] == 0
+    assert _user_count() == 0
+    response = _callback(client, google, query, browser)
+    assert response.status_code == 200, response.text
+    assert _user_count() == 1
+
+
 def test_google_callback_rejects_a_bad_nonce(google, client):
-    _parsed, query = _start(client)
-    response = _callback(client, google, query, nonce="wrong-nonce")
+    _parsed, query, browser = _start(client)
+    response = _callback(client, google, query, browser, nonce="wrong-nonce")
     assert response.status_code == 400
     _assert_token_was_checked(google, response)
 
 
 def test_google_callback_rejects_the_wrong_audience(google, client):
-    _parsed, query = _start(client)
+    _parsed, query, browser = _start(client)
     response = _callback(
-        client, google, query, aud="someone-else.apps.googleusercontent.com"
+        client, google, query, browser, aud="someone-else.apps.googleusercontent.com"
     )
     assert response.status_code == 400
     _assert_token_was_checked(google, response)
 
 
 def test_google_callback_rejects_an_expired_token(google, client):
-    _parsed, query = _start(client)
-    response = _callback(client, google, query, exp=int(time.time()) - 1000)
+    _parsed, query, browser = _start(client)
+    response = _callback(
+        client, google, query, browser, exp=int(time.time()) - 1000
+    )
     assert response.status_code == 400
     _assert_token_was_checked(google, response)
 
 
 def test_google_callback_rejects_an_unverified_email(google, client):
-    _parsed, query = _start(client)
-    response = _callback(client, google, query, email_verified=False)
+    _parsed, query, browser = _start(client)
+    response = _callback(client, google, query, browser, email_verified=False)
     assert response.status_code == 403
     assert response.json()["error"] == "Google has not verified this email address."
     _assert_token_was_checked(google, response)
 
 
-def test_google_login_links_an_existing_password_account(google, client, caplog):
-    caplog.set_level(logging.INFO, logger="gsb.auth")
-    password = "pantry-secret-1"
-    auth.signup("cook@example.com", password)
+def test_google_login_does_not_link_an_unverified_email_account(google, client):
     before = auth.connect()
     try:
+        before.execute(
+            """
+            INSERT INTO users (email, password_hash, email_verified_at, created_at)
+            VALUES (?, NULL, NULL, ?)
+            """,
+            ("cook@example.com", "2026-01-01T00:00:00+00:00"),
+        )
+        before.commit()
         existing = before.execute(
             "SELECT id, password_hash, email_verified_at, google_sub FROM users"
         ).fetchone()
@@ -327,13 +374,10 @@ def test_google_login_links_an_existing_password_account(google, client, caplog)
         before.close()
     assert existing["email_verified_at"] is None
     assert existing["google_sub"] is None
-    with pytest.raises(auth.AuthError) as blocked:
-        auth.login("cook@example.com", password)
-    assert blocked.value.status_code == 403
 
-    _parsed, query = _start(client)
-    response = _callback(client, google, query)
-    assert response.status_code == 200, response.text
+    _parsed, query, browser = _start(client)
+    response = _callback(client, google, query, browser)
+    assert response.status_code == 409
     after = auth.connect()
     try:
         linked = after.execute(
@@ -342,13 +386,42 @@ def test_google_login_links_an_existing_password_account(google, client, caplog)
     finally:
         after.close()
     assert linked["id"] == existing["id"]
-    assert linked["password_hash"] == existing["password_hash"]
-    assert linked["password_hash"].startswith("$argon2id$")
+    assert linked["google_sub"] is None
+    assert linked["email_verified_at"] is None
+    assert _user_count() == 1
+
+
+def test_google_login_links_a_verified_email_account(google, client):
+    before = auth.connect()
+    try:
+        before.execute(
+            """
+            INSERT INTO users (email, password_hash, email_verified_at, created_at)
+            VALUES (?, NULL, ?, ?)
+            """,
+            (
+                "cook@example.com",
+                "2026-01-01T00:00:00+00:00",
+                "2026-01-01T00:00:00+00:00",
+            ),
+        )
+        before.commit()
+        existing = before.execute("SELECT id FROM users").fetchone()
+    finally:
+        before.close()
+    _parsed, query, browser = _start(client)
+    response = _callback(client, google, query, browser)
+    assert response.status_code == 200, response.text
+    after = auth.connect()
+    try:
+        linked = after.execute(
+            "SELECT id, google_sub, email_verified_at FROM users"
+        ).fetchone()
+    finally:
+        after.close()
+    assert linked["id"] == existing["id"]
     assert linked["google_sub"] == "google-sub-1"
     assert linked["email_verified_at"]
-    signed_in = auth.login("cook@example.com", password)
-    assert signed_in["email"] == "cook@example.com"
-    assert password.encode() not in database_bytes()
 
 
 def test_legacy_password_column_can_store_a_google_only_user(tmp_path, monkeypatch):
@@ -378,6 +451,21 @@ def test_legacy_password_column_can_store_a_google_only_user(tmp_path, monkeypat
     finally:
         conn.close()
     assert row["google_sub"] == "sub-legacy"
-    assert row["password_hash"].startswith("$argon2id$")
-    with pytest.raises(auth.AuthError):
-        auth.login("legacy@example.com", "pantry-secret-1")
+    assert row["password_hash"] == ""
+    assert auth.current_user(result["token"])["email"] == "legacy@example.com"
+
+
+def test_discovery_url_ignored_outside_test_mode(monkeypatch):
+    import google_oidc
+
+    monkeypatch.delenv("GSB_TEST_MODE", raising=False)
+    monkeypatch.setenv("GOOGLE_DISCOVERY_URL", "http://evil.example/discovery")
+    assert google_oidc.discovery_url() == google_oidc.GOOGLE_DISCOVERY_URL
+
+
+def test_discovery_url_honored_in_test_mode(monkeypatch):
+    import google_oidc
+
+    monkeypatch.setenv("GSB_TEST_MODE", "1")
+    monkeypatch.setenv("GOOGLE_DISCOVERY_URL", "http://127.0.0.1:9/discovery")
+    assert google_oidc.discovery_url() == "http://127.0.0.1:9/discovery"

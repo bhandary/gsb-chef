@@ -115,21 +115,26 @@ fail() {
   exit 1
 }
 
+ENCRYPT_KEY=$("$ROOT/.venv/bin/python" -c "import os, base64; print(base64.urlsafe_b64encode(os.urandom(32)).decode())")
+SERVICE_TOKEN=$("$ROOT/.venv/bin/python" -c "import secrets; print(secrets.token_urlsafe(32))")
+
 cd "$ROOT"
-SMTP_HOST= SMTP_PASSWORD= APP_BASE_URL=http://127.0.0.1:3000 \
+APP_BASE_URL=http://127.0.0.1:3000 \
   GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET= GOOGLE_DISCOVERY_URL= \
+  GSB_ENCRYPTION_KEY="$ENCRYPT_KEY" GSB_SERVICE_TOKEN="$SERVICE_TOKEN" \
   GSB_AUTH_DB="$RUN/data/auth.db" AUTH_HOST=127.0.0.1 AUTH_PORT=8000 \
   "$ROOT/.venv/bin/python" -m auth_app >>"$AUTH_LOG" 2>&1 &
 AUTH_PID=$!
 
-SMTP_HOST= LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false \
+AUTH_API_URL=http://127.0.0.1:8000 GSB_SERVICE_TOKEN="$SERVICE_TOKEN" \
+  LANGSMITH_TRACING=false LANGCHAIN_TRACING_V2=false \
   "$ROOT/.venv/bin/langgraph" dev --no-browser --host 127.0.0.1 --port 2024 \
   >>"$LANGGRAPH_LOG" 2>&1 &
 LANGGRAPH_PID=$!
 
 cd "$ROOT/web"
-NEXT_PUBLIC_API_URL=http://localhost:2024 NEXT_PUBLIC_ASSISTANT_ID=agent \
-  AUTH_API_URL=http://127.0.0.1:8000 \
+NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api NEXT_PUBLIC_ASSISTANT_ID=agent \
+  AUTH_API_URL=http://127.0.0.1:8000 LANGGRAPH_API_URL=http://127.0.0.1:2024 \
   "$ROOT/web/node_modules/.bin/next" dev --hostname 127.0.0.1 --port 3000 \
   >>"$WEB_LOG" 2>&1 &
 WEB_PID=$!
@@ -181,8 +186,8 @@ retry_web_after_advisory() {
   WEB_ADVISORY_RETRIED=1
   echo "Next.js stopped to show its agent security advisory. Starting the same next dev command once more." >&2
   cd "$ROOT/web"
-  NEXT_PUBLIC_API_URL=http://localhost:2024 NEXT_PUBLIC_ASSISTANT_ID=agent \
-    AUTH_API_URL=http://127.0.0.1:8000 \
+  NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api NEXT_PUBLIC_ASSISTANT_ID=agent \
+    AUTH_API_URL=http://127.0.0.1:8000 LANGGRAPH_API_URL=http://127.0.0.1:2024 \
     "$ROOT/web/node_modules/.bin/next" dev --hostname 127.0.0.1 --port 3000 \
     >>"$WEB_LOG" 2>&1 &
   WEB_PID=$!
@@ -242,8 +247,10 @@ const { chromium } = require("@playwright/test");
 const browser = await chromium.launch({ channel: "chrome", args: ["--no-sandbox", "--disable-dev-shm-usage"] });
 const page = await browser.newPage();
 await page.goto("http://127.0.0.1:3000/", { waitUntil: "domcontentloaded" });
-await page.getByLabel("Email").waitFor({ timeout: 30000 });
-await page.getByRole("button", { name: "Create account" }).waitFor({ timeout: 5000 });
+await page.getByRole("heading", { name: "GSB Chef" }).waitFor({ timeout: 30000 });
+const google = page.getByRole("link", { name: "Sign in with Google" });
+const missing = page.getByText("Google sign-in is not configured");
+await google.or(missing).waitFor({ timeout: 5000 });
 await browser.close();
 '
 }
@@ -297,7 +304,7 @@ path = Path(sys.argv[1])
 if not path.exists():
     raise SystemExit(0)
 conn = sqlite3.connect(path)
-for table in ("users", "email_verification_tokens", "sessions"):
+for table in ("users", "sessions"):
     count = conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
     if count:
         raise SystemExit(f"{table} has {count} rows")

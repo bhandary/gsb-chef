@@ -8,6 +8,10 @@ _LOCK = Lock()
 _STORE: dict[str, tuple[float, dict[str, str]]] = {}
 _DEFAULT_TTL_SECONDS = 900
 
+MISSING_KEY_MESSAGE = (
+    "{env_name} is not set for this account. Add it in Settings."
+)
+
 
 class MissingAPIKeyError(ValueError):
     pass
@@ -86,13 +90,8 @@ def request_provider_keys() -> dict[str, str]:
 
 
 def resolve_api_key(config_name: str, env_name: str) -> tuple[str, str]:
-    """Return the request key, or the environment key, and where it came from."""
+    """Return the requesting user's stored key. Never fall back to env keys."""
     request_value = (request_provider_keys().get(config_name) or "").strip()
     if request_value:
-        return request_value, "request"
-    env_value = (os.getenv(env_name) or "").strip()
-    if env_value:
-        return env_value, "environment"
-    raise MissingAPIKeyError(
-        f"{env_name} is missing. Enter it in the chat settings or set {env_name} in the environment."
-    )
+        return request_value, "account"
+    raise MissingAPIKeyError(MISSING_KEY_MESSAGE.format(env_name=env_name))

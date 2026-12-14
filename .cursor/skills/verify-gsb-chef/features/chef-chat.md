@@ -10,7 +10,7 @@ A signed-in user lists leftover ingredients, sends them, and reads a recipe sugg
 
 ## How to get to it (user POV)
 
-- Sign up and open the verification link, or sign in, so the chat replaces the account form.
+- Sign in with Google so the chat replaces the account form.
 - Type leftover ingredients into the box whose placeholder is `List leftover ingredients, for example rice, coconut, and curry leaves`. The empty box is about four lines tall and grows with the text.
 - Choose Send.
 
@@ -18,8 +18,8 @@ A signed-in user lists leftover ingredients, sends them, and reads a recipe sugg
 
 Preconditions:
 
-- `DOCTOR OK`, and a verified session in this browser context (`signup-and-verification.md` or `login-and-session.md`).
-- Both an OpenAI key and a Tavily key are available, either as non-empty `OPENAI_API_KEY` and `TAVILY_API_KEY` in the environment the langgraph process loaded, or as values the user already saved in the gear menu for `http://localhost:2024`.
+- `DOCTOR OK`, and a Google session in this browser context.
+- Both an OpenAI key and a Tavily key are saved on that account in the gear menu. Environment `OPENAI_API_KEY` / `TAVILY_API_KEY` are not used.
 - If either key is missing, stop. Report which one is absent. Do not invent a key, do not ask for a real key, and do not call this feature verified because the missing-key toast appeared.
 
 - **Focus the composer.** Wait for the placeholder `List leftover ingredients, for example rice, coconut, and curry leaves`. The empty textarea includes `min-h-28`. At a 16px root font size its client height is 112px, about four lines.

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { authorizeAgentProxy } from "./agent-proxy-auth.mjs";
+import { authorizeAgentProxy, headersForLangGraph } from "./agent-proxy-auth.mjs";
 
 test("agent proxy rejects a request with no session cookie", async () => {
   let called = false;
@@ -44,7 +44,7 @@ test("agent proxy allows a session the auth server accepts", async () => {
       return { ok: true };
     },
   });
-  assert.deepEqual(decision, { ok: true });
+  assert.deepEqual(decision, { ok: true, sessionToken: "live-token" });
 });
 
 test("agent proxy fails closed when the auth server cannot be reached", async () => {
@@ -57,4 +57,31 @@ test("agent proxy fails closed when the auth server cannot be reached", async ()
   });
   assert.equal(decision.ok, false);
   assert.equal(decision.status, 401);
+});
+
+test("proxy forwards session and content headers, not cookie or authorization", () => {
+  const headers = headersForLangGraph(
+    new Headers({
+      cookie: "gsb_session=abc",
+      authorization: "Bearer stolen",
+      "content-type": "application/json",
+      accept: "text/event-stream",
+      "Last-Event-ID": "42-0",
+      "X-Auth-Scheme": "langsmith-api-key",
+      Prefer: "return=minimal",
+      "x-gsb-service-token": "should-not-forward",
+      "x-api-key": "should-not-forward",
+    }),
+    "session-token",
+  );
+  assert.equal(headers.cookie, undefined);
+  assert.equal(headers.authorization, undefined);
+  assert.equal(headers["x-gsb-service-token"], undefined);
+  assert.equal(headers["x-api-key"], undefined);
+  assert.equal(headers["x-gsb-session"], "session-token");
+  assert.equal(headers["content-type"], "application/json");
+  assert.equal(headers.accept, "text/event-stream");
+  assert.equal(headers["last-event-id"], "42-0");
+  assert.equal(headers["x-auth-scheme"], "langsmith-api-key");
+  assert.equal(headers.prefer, "return=minimal");
 });
