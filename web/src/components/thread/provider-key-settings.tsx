@@ -43,8 +43,9 @@ export function ProviderKeySettings({
 
   const onSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const formEl = event.currentTarget;
     setError("");
-    const form = new FormData(event.currentTarget);
+    const form = new FormData(formEl);
     const openai = String(form.get("openai") || "");
     const tavily = String(form.get("tavily") || "");
     const payload: { openai?: string; tavily?: string } = {};
@@ -73,10 +74,10 @@ export function ProviderKeySettings({
       } else {
         await loadStatus();
       }
-      event.currentTarget.reset();
+      formEl.reset();
       setOpen(false);
     } catch {
-      setError("The account server is not running.");
+      setError("Could not save API keys. Please try again.");
     } finally {
       setPending(false);
     }
@@ -104,7 +105,7 @@ export function ProviderKeySettings({
         await loadStatus();
       }
     } catch {
-      setError("The account server is not running.");
+      setError("Could not remove that API key. Please try again.");
     } finally {
       setPending(false);
     }

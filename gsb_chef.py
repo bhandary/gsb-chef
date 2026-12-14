@@ -15,7 +15,7 @@ load_dotenv()
 os.environ.setdefault("LANGSMITH_TRACING", "false")
 os.environ.setdefault("LANGCHAIN_TRACING_V2", "false")
 
-MODEL_NAME = "gpt-5-nano"
+MODEL_NAME = os.environ.get("OPENAI_MODEL", "gpt-4o-mini")
 
 system_prompt = """
 
