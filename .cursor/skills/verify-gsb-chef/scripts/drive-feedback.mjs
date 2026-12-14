@@ -1,13 +1,12 @@
 import { createRequire } from "node:module";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const require = createRequire(process.env.WEB_PACKAGE);
 const { chromium } = require("@playwright/test");
 
 const base = process.env.VERIFY_BASE_URL;
-const email = process.env.VERIFY_EMAIL;
-const password = process.env.VERIFY_PASSWORD;
 const evidence = process.env.VERIFY_EVIDENCE;
+const sessionPath = process.env.VERIFY_SESSION_FILE;
 const placeholder =
   "List leftover ingredients, for example rice, coconut, and curry leaves";
 const replyText = "Seeded reply for feedback.";
@@ -79,35 +78,25 @@ async function seedThread() {
   };
 }
 
+const session = JSON.parse(readFileSync(sessionPath, "utf8"));
+if (!session?.cookie?.value) {
+  throw new Error("session.json is missing cookie.value");
+}
+
 const browser = await chromium.launch({
   channel: "chrome",
   args: ["--no-sandbox", "--disable-dev-shm-usage"],
 });
-const page = await browser.newPage();
+const context = await browser.newContext();
+await context.addCookies([session.cookie]);
+const page = await context.newPage();
 let posts = 0;
 let cookiePresent = false;
 let traceIdSent = "";
 
 try {
   await page.goto(base + "/", { waitUntil: "domcontentloaded" });
-  await page.getByLabel("Email").waitFor({ timeout: 30000 });
-  const mode = page.getByRole("button", { name: "Sign in", exact: true });
-  if ((await mode.count()) !== 1) {
-    throw new Error(`Expected one Sign in mode button before submit, saw ${await mode.count()}.`);
-  }
-  await mode.click();
-  await page.getByLabel("Email").fill(email);
-  await page.getByLabel("Password").fill(password);
-  await page.locator('button[type="submit"]').click();
-  const chat = page.getByPlaceholder(placeholder);
-  const unverified = page.getByText("Verify your email before signing in.");
-  const landed = await Promise.race([
-    chat.waitFor({ timeout: 30000 }).then(() => "chat"),
-    unverified.waitFor({ timeout: 30000 }).then(() => "unverified"),
-  ]);
-  if (landed !== "chat") {
-    throw new Error("Sign-in did not open the chat. Run drive-signup.sh on this launch first.");
-  }
+  await page.getByPlaceholder(placeholder).waitFor({ timeout: 30000 });
 
   const seeded = await seedThread();
   write("feedback-seed.json", JSON.stringify(seeded, null, 2) + "\n");

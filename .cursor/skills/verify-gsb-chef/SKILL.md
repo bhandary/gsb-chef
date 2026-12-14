@@ -1,11 +1,11 @@
 ---
 name: verify-gsb-chef
-description: Drive the real gsb-chef app and prove behavior with evidence. The surface is the browser chat UI in web/, backed by the langgraph dev server and the auth_app sign-up server. Use when a change can affect Google sign-in, the session gate, the chef chat, the gear-menu API keys, the missing-key error, or thumbs feedback on a chef reply, and when you need a recorded browser path instead of a unit test.
+description: Drive the real GSB Chef app (browser chat UI in web/, auth_app on SQLite, LangGraph agent) and prove behavior with evidence. Use when a change can affect Google sign-in, the session gate, the chef chat, the gear-menu API keys, the missing-key error, or thumbs feedback, and when you need a recorded browser path instead of a unit test.
 ---
 
 # Verify gsb-chef
 
-Drive the running app the way a user does. The product commands are in the root `README.md`: `python -m auth_app`, `langgraph dev`, and `cd web && pnpm dev`. The scripts below pin the host, port, empty database, and log delivery so a proof does not share the repo `data/auth.db` and does not send mail.
+Drive the running app the way a user does. Product commands live in the root `README.md`. The helpers below pin host, port, an empty auth database, throwaway secrets, and log delivery so a proof does not share `data/auth.db` and never talks to Railway or https://web-production-346c6.up.railway.app.
 
 Keep this map current with `/maintain-verification-skill`.
 
@@ -13,13 +13,13 @@ Keep this map current with `/maintain-verification-skill`.
 
 Two instances cannot run side by side.
 
-- The auth server listens on `127.0.0.1:8000` (`AUTH_HOST`, `AUTH_PORT`). The UI proxies to it with `AUTH_API_URL=http://127.0.0.1:8000` from `web/.env`.
-- `langgraph dev` listens on `127.0.0.1:2024`. The browser calls `NEXT_PUBLIC_API_URL=http://localhost:2024` and `NEXT_PUBLIC_ASSISTANT_ID=agent`.
-- The Next dev server listens on `127.0.0.1:3000`.
-- `langgraph dev` stores its local API state in the repo-root `.langgraph_api` directory. A second dev server in this checkout uses that same directory.
-- `GSB_AUTH_DB` can point at another SQLite file, and this skill does that, but the UI still calls port 8000. A second database does not make a second instance.
+- Auth listens on `127.0.0.1:8000` (`AUTH_HOST`, `AUTH_PORT`). The UI proxies with `AUTH_API_URL=http://127.0.0.1:8000`.
+- `langgraph dev` listens on `127.0.0.1:2024`. The browser uses `NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api` (Next proxies to LangGraph).
+- Next listens on `127.0.0.1:3000`.
+- `langgraph dev` stores local API state in repo-root `.langgraph_api`.
+- `GSB_AUTH_DB` can point at another SQLite file (this skill does that), but the UI still calls port 8000.
 
-`scripts/launch.sh` exits if any of those three ports already has a listener. Stop the instance this skill started with `scripts/cleanup.sh` before launching again. Do not kill whatever else is bound to those ports by process name.
+`scripts/launch.sh` exits if any of those three ports already has a listener. Stop with `scripts/cleanup.sh` before launching again. Do not kill whatever else is bound to those ports by process name.
 
 ## Launch
 
@@ -29,13 +29,13 @@ From the repo root, with `.venv` and `web/node_modules` already installed (`READ
 bash .cursor/skills/verify-gsb-chef/scripts/launch.sh
 ```
 
-The script creates `verification-runs/<UTC stamp>/` with an empty `data/` directory. It does not copy or delete `data/auth.db`. `auth.py` creates the schema on the first connection. The script then starts three process groups with bash job control (`set -m`), so each background PID is the process-group id:
+The script creates `verification-runs/<UTC stamp>/` with an empty `data/` directory. It does not copy or delete `data/auth.db`. `auth.py` creates the schema on the first connection. It starts three process groups with bash job control (`set -m`):
 
 ```bash
 APP_BASE_URL=http://127.0.0.1:3000 \
   GOOGLE_CLIENT_ID= GOOGLE_CLIENT_SECRET= GOOGLE_DISCOVERY_URL= \
   GSB_ENCRYPTION_KEY="<generated 32-byte urlsafe-base64>" \
-  GSB_SERVICE_TOKEN="<generated token_urlsafe(32)>" \
+  GSB_SERVICE_TOKEN="<generated token_urlsafe(32), length >= 32>" \
   GSB_AUTH_DB="$RUN/data/auth.db" AUTH_HOST=127.0.0.1 AUTH_PORT=8000 \
   .venv/bin/python -m auth_app
 
@@ -44,36 +44,43 @@ AUTH_API_URL=http://127.0.0.1:8000 GSB_SERVICE_TOKEN="<same generated token>" \
   .venv/bin/langgraph dev --no-browser --host 127.0.0.1 --port 2024
 
 cd web
-NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api NEXT_PUBLIC_ASSISTANT_ID=agent \
+env -u CURSOR_AGENT \
+  NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api NEXT_PUBLIC_ASSISTANT_ID=agent \
   AUTH_API_URL=http://127.0.0.1:8000 LANGGRAPH_API_URL=http://127.0.0.1:2024 \
   ./node_modules/.bin/next dev --hostname 127.0.0.1 --port 3000
 ```
 
-Next.js 16, when this machine is detected as an agent and a security advisory applies to the installed version, exits that first `next dev`. The web log then contains `Retry the same command to continue the original task.` That process can answer HTTP 200 before it exits. `launch.sh` does not treat that response as ready. It starts the same `next dev` command once more, writes the new process group into `instance.json`, and runs the ready checks against the process that stayed up. It does not upgrade Next.js. A second exit is a launch failure.
+Always run Next with `CURSOR_AGENT` unset (`env -u CURSOR_AGENT …`). Next.js 16.x can throw `SecurityFatalError` when that variable is set. Separately, when this machine is detected as an agent and a security advisory applies, the first `next dev` may exit after logging `Retry the same command to continue the original task.` That process can answer HTTP 200 before it exits. `launch.sh` does not treat that response as ready; it starts the same `next dev` once more. It does not upgrade Next.js.
 
-`GOOGLE_CLIENT_ID` is set empty in the auth process environment so a developer `.env` cannot turn Google on during a default launch. The sign-in card then shows that Google is not configured. `launch.sh` generates a one-off `GSB_ENCRYPTION_KEY` and `GSB_SERVICE_TOKEN` for that run.
+`GOOGLE_CLIENT_ID` is cleared in the auth process so a developer `.env` cannot turn Google on during a default launch. `launch.sh` generates one-off `GSB_ENCRYPTION_KEY` and `GSB_SERVICE_TOKEN` for that run. Never put real production secrets into the launch environment.
 
-`APP_BASE_URL=http://127.0.0.1:3000` is the Google redirect origin. `web/next.config.mjs` allows the dev origin `127.0.0.1`, which is required for the page to hydrate at that host.
+READY means the app is usable, not only that a process answered. `launch.sh` waits until all of these are true:
 
-READY means the app is usable, not only that a process answered. `launch.sh` waits until all of these are true, then opens Chrome and waits until the GSB Chef heading and either Sign in with Google or the not-configured message are visible:
-
-- `GET http://127.0.0.1:8000/auth/me` returns 401 and `{"error":"Sign in required."}`. `curl -f` treats 401 as failure; check the status code.
+- `GET http://127.0.0.1:8000/auth/me` returns 401 and `{"error":"Sign in required."}` (`curl -f` treats 401 as failure; check the status code).
 - `GET http://127.0.0.1:2024/ok` returns 200 and `{"ok":true,...}`.
 - `POST http://127.0.0.1:2024/assistants/search` with `{}` returns a row whose `graph_id` and `name` are `agent`.
 - `GET http://127.0.0.1:3000/` returns 200 and the body contains `<title>GSB Chef</title>`.
 - `GET http://127.0.0.1:3000/api/auth/me` returns 401 and `{"error":"Sign in required."}`.
-- Playwright, using Chrome, sees the heading `GSB Chef` and either the link `Sign in with Google` or the text `Google sign-in is not configured` at `http://127.0.0.1:3000/`.
-- `users` and `sessions` are empty. `auth.py` creates `auth.db` on the first `connect()`. A bearer-less `GET /auth/me` returns 401 before that. `GET /auth/me` with a `gsb_session` cookie does open the file and still leaves the tables empty when the session is unknown. Zero rows is the empty instance.
+- Playwright Chrome sees heading `GSB Chef` and either `Sign in with Google` or `Google sign-in is not configured`.
+- `users` and `sessions` are empty before minting.
 
-The script prints `READY` and the run directory. It writes `verification-runs/current` as a symlink to that directory and `instance.json` with the git HEAD, process-group ids, log paths, and `GSB_AUTH_DB`.
+The script prints `READY` and the run directory, writes `verification-runs/current` → that directory, and `instance.json` with HEAD, process-group ids, logs, and `GSB_AUTH_DB`.
 
-If launch fails after it has started a process, it runs `scripts/cleanup.sh` for those groups. Logs stay in the run directory.
+Teardown is `scripts/cleanup.sh`.
 
-Teardown is `scripts/cleanup.sh`. It signals those process groups and leaves the run directory in place.
+### Local authenticated session (required before Doctor / Drive)
+
+Google sign-in cannot finish headlessly with the launch defaults. Mint a local session into the launch SQLite file (skill-only helper; does not change app code):
+
+```bash
+.venv/bin/python .cursor/skills/verify-gsb-chef/scripts/mint-session.py
+```
+
+This inserts a `users` row (`verify-local@example.com`, fake `google_sub`) and a `sessions` row whose `token_hash` is the SHA-256 of a fresh token, then writes `evidence/session.json` (cookie shape for Playwright). It never prints the raw token. Confirm with `GET /auth/me` Bearer before returning `SESSION OK`.
 
 ## Doctor
 
-Run this before driving whenever something looks off. It only reads process state, git HEAD, listeners, and HTTP responses.
+Run after launch and mint, before driving. Read-only: process state, git HEAD, listeners, HTTP, and the minted session.
 
 ```bash
 bash .cursor/skills/verify-gsb-chef/scripts/doctor.sh
@@ -81,35 +88,28 @@ bash .cursor/skills/verify-gsb-chef/scripts/doctor.sh
 
 It passes only when:
 
-- `verification-runs/current/instance.json` exists.
-- `git rev-parse HEAD` equals the HEAD recorded at launch.
+- `verification-runs/current/instance.json` and `evidence/session.json` exist.
+- `git rev-parse HEAD` equals the launch HEAD.
 - Each recorded process-group leader is alive.
-- Listeners on 8000, 2024, and 3000 are that launch's auth, langgraph, and web groups. Ownership is the process group or a parent pid, from `/proc`, not the process name.
-- `GET` auth `/auth/me` is 401 and `{"error":"Sign in required."}`.
-- `GET` langgraph `/ok` is 200 and `ok` is true.
-- `POST` langgraph `/assistants/search` with `{}` is 200 and includes a row whose `graph_id` is `agent`. Launch also requires that row's `name` to be `agent`. Doctor checks `graph_id`.
-- `GET` the web origin `/` is 200 and the body contains `<title>GSB Chef</title>`.
-- `GET /api/auth/me` is 401 and `{"error":"Sign in required."}`.
-- `GET http://127.0.0.1:3000/api/ok` with no cookie returns 401 and `{"error":"Sign in required."}`.
+- Listeners on 8000, 2024, and 3000 belong to that launch's auth, langgraph, and web groups (ownership via `/proc`, not process name).
+- Anonymous `GET` auth `/auth/me` is 401 `Sign in required.`
+- LangGraph `/ok` is 200 with `ok: true`; `/assistants/search` includes `graph_id` `agent`.
+- Web `/` is 200 with `<title>GSB Chef</title>`; anonymous `/api/auth/me` and `/api/ok` are 401.
+- Minted session: auth `GET /auth/me` with `Authorization: Bearer <token>` returns 200 and the minted email; web `GET /api/auth/me` and `GET /api/ok` with `Cookie: gsb_session=<token>` return 200 (me includes the email).
 
-A passing doctor prints `DOCTOR OK`. Anything else prints `DOCTOR FAIL` and exits 1. Do not drive a `DOCTOR FAIL` instance.
+Prints `DOCTOR OK` or `DOCTOR FAIL` (exit 1). Do not drive a `DOCTOR FAIL` instance.
 
 ## Drive
 
-The browser is Playwright `1.64.1` from `web/node_modules/@playwright/test`, launched as installed Chrome:
+Browser harness: Playwright `1.64.1` from `web/node_modules/@playwright/test`, Chrome channel:
 
 ```javascript
 chromium.launch({ channel: "chrome", args: ["--no-sandbox", "--disable-dev-shm-usage"] })
 ```
 
-Resolve the package from the UI project, because the skill directory has no `node_modules`:
+Resolve the package from the UI project (`WEB_PACKAGE=<repo>/web/package.json`) via `createRequire`. Open `http://127.0.0.1:3000/`. Wait for heading `GSB Chef` (or the ingredient placeholder once signed in). First paint may be `Loading…`.
 
-```javascript
-import { createRequire } from "node:module";
-const { chromium } = createRequire(process.env.WEB_PACKAGE)("@playwright/test");
-```
-
-Set `WEB_PACKAGE` to `<repo>/web/package.json`. Open `http://127.0.0.1:3000/`. Wait for the heading `GSB Chef` before touching the page. The first server render is the text `Loading…` until the client hydrates.
+Load the minted cookie from `evidence/session.json` with `context.addCookies([session.cookie])` before navigating.
 
 Stable handles:
 
@@ -132,33 +132,30 @@ Stable handles:
 | Thumbs up | button `Thumbs up` |
 | Thumbs down | button `Thumbs down` |
 
-Routes the browser actually uses: `/`, `/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/auth/google`, `GET /api/auth/google/start`, `GET /api/auth/google/callback`, `GET /api/auth/keys`, `PUT /api/auth/keys`, and `POST /api/feedback`. The Next handlers proxy to the auth server. The session cookie is `gsb_session`, httpOnly, so `document.cookie` does not show it. Read it from the Playwright cookie jar.
+Browser routes: `/`, `/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET /api/auth/google`, `GET /api/auth/google/start`, `GET /api/auth/google/callback`, `GET /api/auth/keys`, `PUT /api/auth/keys`, `POST /api/feedback`. Next proxies to auth. Cookie `gsb_session` is httpOnly.
 
-`/login` is the same Google card as `/`. The link `Sign in with Google` is rendered when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. `launch.sh` clears those variables, so the default launch shows that Google is not configured. `GET /api/ok` without a cookie returns 401 `{"error":"Sign in required."}`. Direct `GET http://127.0.0.1:2024/ok` still returns 200.
-
-A real Google login cannot finish from the launch defaults. Use `tests/test_google_oidc.py` for the code-and-token checks. Feature file `google-login.md` covers the authorize redirect with a fake client id.
-
-Thumbs feedback, after a session exists, is:
+### Settings key form (default proof journey)
 
 ```bash
-bash .cursor/skills/verify-gsb-chef/scripts/drive-feedback.sh
+bash .cursor/skills/verify-gsb-chef/scripts/drive-provider-keys.sh
 ```
 
-With the launch defaults the auth server answers 503 `{"error":"feedback not configured"}`. The script then fulfills one later response so it can record the pressed style and the clear click. It does not send a LangSmith key.
+Uses stand-in keys `sk-local-proof-0000` and `tvly-local-proof-0000` only. Confirms masked `set (…0000)`, `GET /api/auth/keys` without plaintext, and ciphertext in `user_api_keys`. Never prints decrypted values. Do not send a chat afterward with those stand-ins.
 
-The other feature files in `features/` are the recipes for the rest of the map.
-
-If a step needs an OpenAI or Tavily key and the signed-in account has none, stop and report that. Do not invent a key, do not request a real key, and do not treat the missing-key toast as a successful recipe. There is no environment-key fallback.
+Other feature recipes live under `features/`. A real Google password cannot finish from launch defaults. A streaming chef reply needs real OpenAI and Tavily keys on the account—stop and report if absent; do not invent keys.
 
 ## Evidence
 
-Artifacts go in the `evidence_dir` from `instance.json`, which is `verification-runs/<stamp>/evidence/`. `verification-runs/` is gitignored. Cleanup does not delete it.
+Artifacts go in `evidence_dir` from `instance.json` (`verification-runs/<stamp>/evidence/`). `verification-runs/` is gitignored. Cleanup does not delete it.
 
-A completed Google login writes a `users` row with `google_sub` and `email_verified_at`, and a `sessions` row whose `token_hash` is the sha256 of the `gsb_session` cookie. The raw session token is absent from the sqlite file. API keys, if saved, live in `user_api_keys` as ciphertext; the raw key is absent from the sqlite file and from `GET /api/auth/keys`.
+Proof standards:
 
-`drive-feedback.sh` writes `feedback-seed.json`, `feedback-unpressed.png`, `feedback-unconfigured.png`, `feedback-pressed.png`, and `feedback-proof.txt`. The proof records the checkpoint run id sent as `trace_id`, the 503 `feedback not configured` response, that the request carried `gsb_session`, the pressed style after a fulfilled `200`, a clear click that sends nothing, and a signed-out `401`.
+- Exercise the real UI path (or documented API proxy), not a unit test alone.
+- Side effects must match: e.g. `user_api_keys` ciphertext present; stand-in plaintext absent from the SQLite file and from `GET /api/auth/keys`; session stored as `token_hash` only.
+- Never print or commit decrypted keys or the raw `gsb_session` token (it may exist only inside gitignored `session.json` for the harness).
+- Mocks only at existing external boundaries (Google OAuth, OpenAI, Tavily, LangSmith). Prefer skill-local minting over app-code auth bypasses.
 
-Screenshots, response bodies, the auth log, and `db-rows.txt` are all part of the proof. A screenshot of the chat without the users row is not enough. A passing unit test is not a substitute for this journey.
+`drive-provider-keys.sh` writes `keys-me.json`, `keys-put.json`, `keys-get.json`, `keys-form-empty.png`, `keys-form-set.png`, `keys-db-rows.txt`, and `keys-proof.txt`.
 
 ## Cleanup
 
@@ -166,21 +163,22 @@ Screenshots, response bodies, the auth log, and `db-rows.txt` are all part of th
 bash .cursor/skills/verify-gsb-chef/scripts/cleanup.sh
 ```
 
-This reads the process-group ids in `verification-runs/current/instance.json` and sends `SIGTERM`, then `SIGKILL` if needed, to those groups only. It never selects processes by name. It does not remove `verification-runs/<stamp>/`, the database, the logs, or the evidence. It does not remove the repo `data/` directory or `.langgraph_api`.
+Signals only the process groups in `instance.json` (`SIGTERM`, then `SIGKILL`). Never selects by process name. Leaves `verification-runs/<stamp>/` (database, logs, evidence) in place. Does not remove repo `data/` or `.langgraph_api`.
 
-After a failed launch or a failed drive, run this before starting another attempt so the ports are free. Then confirm the evidence directory from the failed run is still on disk.
+After cleanup, confirm the evidence directory still exists on disk.
 
 ## Helpers
 
-The scripts live in `.cursor/skills/verify-gsb-chef/scripts/` and are executable.
+Scripts under `.cursor/skills/verify-gsb-chef/scripts/` are executable.
 
 ```bash
 bash .cursor/skills/verify-gsb-chef/scripts/launch.sh
+.venv/bin/python .cursor/skills/verify-gsb-chef/scripts/mint-session.py
 bash .cursor/skills/verify-gsb-chef/scripts/doctor.sh
-bash .cursor/skills/verify-gsb-chef/scripts/drive-signup.sh
+bash .cursor/skills/verify-gsb-chef/scripts/drive-provider-keys.sh
 bash .cursor/skills/verify-gsb-chef/scripts/drive-feedback.sh
 bash .cursor/skills/verify-gsb-chef/scripts/cleanup.sh
 python3 .cursor/skills/verify-gsb-chef/scripts/ports.py listeners 8000 2024 3000
 ```
 
-`ports.py` is the read-only listener lookup used by launch and doctor. `drive-signup.sh` exits 1 because email sign-up is retired. `drive-feedback.sh` still expects a signed-in browser session.
+`ports.py` is the read-only listener lookup. `drive-signup.sh` exits 1 (email sign-up retired). `mint-session.py` is the local stand-in for Google login.

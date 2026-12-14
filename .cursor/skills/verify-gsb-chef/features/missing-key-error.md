@@ -10,7 +10,7 @@ A signed-in user sends ingredients without an OpenAI key and sees an error that 
 
 ## How to get to it (user POV)
 
-- Sign in with Google and land on the chat.
+- Sign in with Google (or mint a local session) and land on the chat.
 - Leave the gear menu empty.
 - Type ingredients and choose Send.
 
@@ -18,7 +18,7 @@ A signed-in user sends ingredients without an OpenAI key and sees an error that 
 
 Preconditions:
 
-- `DOCTOR OK` and a signed-in session in a fresh browser context, so the account has no stored keys.
+- `DOCTOR OK` and a minted session in a fresh browser context, so the account has no stored keys (do not run `drive-provider-keys.sh` first on this user, or remove the keys).
 - The langgraph process must not be used as a fallback: `OPENAI_API_KEY` and `TAVILY_API_KEY` are ignored even if present.
 
 - **Banner.** A `role=status` region tells the user to add keys in Settings.
