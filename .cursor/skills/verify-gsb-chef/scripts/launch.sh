@@ -133,7 +133,9 @@ AUTH_API_URL=http://127.0.0.1:8000 GSB_SERVICE_TOKEN="$SERVICE_TOKEN" \
 LANGGRAPH_PID=$!
 
 cd "$ROOT/web"
-NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api NEXT_PUBLIC_ASSISTANT_ID=agent \
+# Next.js 16.x can throw SecurityFatalError when CURSOR_AGENT is set.
+env -u CURSOR_AGENT \
+  NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api NEXT_PUBLIC_ASSISTANT_ID=agent \
   AUTH_API_URL=http://127.0.0.1:8000 LANGGRAPH_API_URL=http://127.0.0.1:2024 \
   "$ROOT/web/node_modules/.bin/next" dev --hostname 127.0.0.1 --port 3000 \
   >>"$WEB_LOG" 2>&1 &
@@ -186,7 +188,8 @@ retry_web_after_advisory() {
   WEB_ADVISORY_RETRIED=1
   echo "Next.js stopped to show its agent security advisory. Starting the same next dev command once more." >&2
   cd "$ROOT/web"
-  NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api NEXT_PUBLIC_ASSISTANT_ID=agent \
+  env -u CURSOR_AGENT \
+    NEXT_PUBLIC_API_URL=http://127.0.0.1:3000/api NEXT_PUBLIC_ASSISTANT_ID=agent \
     AUTH_API_URL=http://127.0.0.1:8000 LANGGRAPH_API_URL=http://127.0.0.1:2024 \
     "$ROOT/web/node_modules/.bin/next" dev --hostname 127.0.0.1 --port 3000 \
     >>"$WEB_LOG" 2>&1 &

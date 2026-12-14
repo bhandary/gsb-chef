@@ -19,18 +19,18 @@ A signed-in user marks a finished chef reply thumbs up or thumbs down. The click
 
 Preconditions:
 
-- `DOCTOR OK`, and a signed-in session in this browser context.
+- `DOCTOR OK`, and a minted session (`evidence/session.json`) in this browser context.
 - The assistant message is already in the thread. This feature does not require an OpenAI or Tavily key.
 - Do not seed with only `POST /threads/{thread_id}/state`. That checkpoint stores the messages, and its `metadata` has no `run_id`, because a state update alone does not attach one. The thumbs are not rendered.
 - Do not put `LANGSMITH_API_KEY` into the page, a screenshot, or a log.
 
-From the repo root, after sign-up:
+From the repo root, after mint-session:
 
 ```bash
 bash .cursor/skills/verify-gsb-chef/scripts/drive-feedback.sh
 ```
 
-The script signs in, seeds the thread, and writes the evidence below. The seed steps, if you drive them yourself, are:
+The script loads the minted cookie, seeds the thread, and writes the evidence below. The seed steps, if you drive them yourself, are:
 
 - **Create the thread.** `POST http://127.0.0.1:2024/threads` with `metadata.graph_id` set to `agent`. Without that field, `POST /threads/{id}/state` returns 400 because the thread has no graph.
 - **Post the reply.** `POST /threads/{id}/state` with a human message and an assistant message whose content is text. That checkpoint has `metadata.source` `update` and no `run_id`.
