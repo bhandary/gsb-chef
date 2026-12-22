@@ -6,11 +6,16 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import rehypeKatex from "rehype-katex";
 import remarkMath from "remark-math";
-import { FC, memo, useState } from "react";
+import { FC, isValidElement, memo, useState, type ReactNode } from "react";
 import { CheckIcon, CopyIcon } from "lucide-react";
 import { SyntaxHighlighter } from "@/components/thread/syntax-highlighter";
+import {
+  RecipeCardList,
+  RecipeCardsSkeleton,
+} from "@/components/thread/recipe-cards";
 
 import { TooltipIconButton } from "@/components/thread/tooltip-icon-button";
+import { parseRecipeBlock } from "@/lib/recipes";
 import { cn } from "@/lib/utils";
 
 import "katex/dist/katex.min.css";
@@ -59,6 +64,50 @@ const CodeHeader: FC<CodeHeaderProps> = ({ language, code }) => {
     </div>
   );
 };
+
+function recipeCodeFromPre(children: ReactNode): string | null {
+  const child = Array.isArray(children)
+    ? children.find((node) => node != null && node !== false)
+    : children;
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(child)) {
+    return null;
+  }
+  const className = child.props.className || "";
+  if (!className.split(/\s+/).includes("language-gsb-recipes")) {
+    return null;
+  }
+  return String(child.props.children ?? "").replace(/\n$/, "");
+}
+
+function MarkdownPre({
+  className,
+  children,
+  isStreaming,
+  ...props
+}: {
+  className?: string;
+  children?: ReactNode;
+  isStreaming: boolean;
+}) {
+  const raw = recipeCodeFromPre(children);
+  if (raw !== null) {
+    const recipes = parseRecipeBlock(raw);
+    if (recipes) return <RecipeCardList recipes={recipes} />;
+    if (isStreaming) return <RecipeCardsSkeleton />;
+  }
+
+  return (
+    <pre
+      className={cn(
+        "max-w-4xl overflow-x-auto rounded-lg bg-black text-white",
+        className,
+      )}
+      {...props}
+    >
+      {children}
+    </pre>
+  );
+}
 
 const defaultComponents: any = {
   h1: ({ className, ...props }: { className?: string }) => (
@@ -226,11 +275,15 @@ const defaultComponents: any = {
     className?: string;
     children: React.ReactNode;
   }) => {
-    const match = /language-(\w+)/.exec(className || "");
+    const match = /language-([^\s]+)/.exec(className || "");
 
     if (match) {
       const language = match[1];
       const code = String(children).replace(/\n$/, "");
+
+      if (language === "gsb-recipes") {
+        return <code className={className}>{code}</code>;
+      }
 
       return (
         <>
@@ -259,13 +312,34 @@ const defaultComponents: any = {
   },
 };
 
-const MarkdownTextImpl: FC<{ children: string }> = ({ children }) => {
+const MarkdownTextImpl: FC<{ children: string; isStreaming?: boolean }> = ({
+  children,
+  isStreaming = false,
+}) => {
   return (
     <div className="markdown-content">
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkMath]}
         rehypePlugins={[rehypeKatex]}
-        components={defaultComponents}
+        components={{
+          ...defaultComponents,
+          pre: ({
+            className,
+            children: preChildren,
+            ...props
+          }: {
+            className?: string;
+            children?: ReactNode;
+          }) => (
+            <MarkdownPre
+              className={className}
+              isStreaming={isStreaming}
+              {...props}
+            >
+              {preChildren}
+            </MarkdownPre>
+          ),
+        }}
       >
         {children}
       </ReactMarkdown>

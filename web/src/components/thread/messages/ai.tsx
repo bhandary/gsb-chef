@@ -134,7 +134,9 @@ export function AssistantMessage({
       <div className="flex w-full flex-col gap-2">
         {contentString.length > 0 && (
           <div className="py-1">
-            <MarkdownText>{contentString}</MarkdownText>
+            <MarkdownText isStreaming={isLoading && isLastMessage}>
+              {contentString}
+            </MarkdownText>
           </div>
         )}
 

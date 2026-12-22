@@ -120,7 +120,7 @@ def test_web_search_reports_the_account_key(monkeypatch):
         def __init__(self, api_key: str):
             self.api_key = api_key
 
-        def search(self, query: str):
+        def search(self, query: str, **kwargs):
             assert self.api_key == TAVILY_KEY
             raise RuntimeError(f"rejected {self.api_key}")
 
