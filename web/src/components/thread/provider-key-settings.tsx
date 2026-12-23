@@ -225,7 +225,7 @@ export function MissingKeysPrompt({
     };
   }, [refreshToken]);
 
-  if (keysAreReady(status)) return null;
+  if (!status || keysAreReady(status)) return null;
   const missing = missingKeyNames(status);
   return (
     <div
